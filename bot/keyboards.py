@@ -2,9 +2,9 @@
 bot/keyboards.py — All inline keyboards (button-only flow).
 
 Style mapping (Kurigram ButtonStyle):
-  SUCCESS -> green   (CREATE, START, DONE, INVITE)
+  SUCCESS -> green   (CREATE, START, DONE, INVITE, CONNECT)
   PRIMARY -> blue    (type select, PAUSE, SETTINGS, MY ROOMS)
-  DANGER  -> red     (STOP, CLOSE ROOM, REMOVE PARTNER, CANCEL)
+  DANGER  -> red     (STOP, CLOSE ROOM, REMOVE PARTNER, DISCONNECT)
   DEFAULT -> gray    (BACK, neutral)
 
 Agar Kurigram version me ButtonStyle nahi hai, style=None ho jayega
@@ -44,6 +44,12 @@ class K:
             [InlineKeyboardButton("👤 MY ROOMS", callback_data="room:mine",
                                   style=_style("primary")),
              InlineKeyboardButton("📊 STATISTICS", callback_data="room:stats")],
+            [InlineKeyboardButton("🔗 CONNECT ACCOUNT",
+                                  callback_data="account:connect",
+                                  style=_style("success")),
+             InlineKeyboardButton("🔌 DISCONNECT",
+                                  callback_data="account:disconnect",
+                                  style=_style("danger"))],
             [InlineKeyboardButton("❓ HELP", callback_data="help")],
         ])
 
@@ -98,10 +104,12 @@ class K:
     @staticmethod
     def linking(room_id: str, is_creator: bool) -> InlineKeyboardMarkup:
         rows = [
+            [InlineKeyboardButton("🔗 CONNECT ACCOUNT",
+                                  callback_data="account:connect",
+                                  style=_style("success"))],
             [InlineKeyboardButton("🔄 REFRESH STATUS",
                                   callback_data=f"room:refresh:{room_id}",
                                   style=_style("primary"))],
-            [InlineKeyboardButton("🔗 HOW TO CONNECT", callback_data="link:how")],
         ]
         if is_creator:
             rows.append([InlineKeyboardButton(
@@ -117,8 +125,6 @@ class K:
         return InlineKeyboardMarkup([
             [InlineKeyboardButton("➕ ADD GROUP", callback_data=f"grp:how:{room_id}",
                                   style=_style("success"))],
-            [InlineKeyboardButton("🔍 VERIFY GROUP",
-                                  callback_data=f"grp:verify:{room_id}")],
             [InlineKeyboardButton("🔒 LOCK ROOM", callback_data=f"grp:lock:{room_id}",
                                   style=_style("primary")),
              InlineKeyboardButton("🗑️ CLOSE ROOM",
