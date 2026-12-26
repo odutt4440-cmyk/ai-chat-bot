@@ -1,5 +1,10 @@
 """
 bot/app.py — Application bootstrap: bot wiring, startup, shutdown.
+
+Button-only flow:
+  - Sirf /start command hai (private chat me).
+  - /link, /disconnect, /setgroup — sab hata diye.
+  - Private text input: invite code ya group config input ke liye.
 """
 from __future__ import annotations
 
@@ -53,25 +58,12 @@ class App:
         async def _start(c, m):
             await h.cmd_start(c, m)
 
-        @self.bot.on_message(filters.command("link") & filters.private)
-        async def _link(c, m):
-            await h.cmd_link(c, m)
-
-        @self.bot.on_message(filters.command("disconnect") & filters.private)
-        async def _disc(c, m):
-            await h.cmd_disconnect(c, m)
-
-        @self.bot.on_message(filters.group & filters.command("setgroup"))
-        async def _setgroup(c, m):
-            await h.cmd_setgroup(c, m)
-
         @self.bot.on_callback_query()
         async def _cb(c, q):
             await h.on_callback(c, q)
 
         @self.bot.on_message(
-            filters.private & filters.text
-            & ~filters.command(["start", "link", "disconnect"]))
+            filters.private & filters.text & ~filters.command(["start"]))
         async def _txt(c, m):
             await h.on_text(c, m)
 
