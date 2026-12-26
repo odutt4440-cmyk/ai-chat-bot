@@ -3,7 +3,7 @@ bot/handlers.py — All bot handlers: callbacks, /start, invite flow.
 
 Button-only flow:
   - Sirf /start command hai (private chat me).
-  - /link, /disconnect, /setgroup — sab hata diye. Buttons se hoga.
+  - Account linking bot ke andar (DM me OTP/2FA).
   - Group config button se — bot group me add nahi karna.
 """
 from __future__ import annotations
@@ -18,6 +18,13 @@ from typing import Optional
 from pyrogram import Client, enums
 from pyrogram import errors as pyro_errors
 from pyrogram.types import CallbackQuery, Message
+from telethon import TelegramClient
+from telethon.errors import (
+    PhoneCodeExpiredError,
+    PhoneCodeInvalidError,
+    SessionPasswordNeededError,
+)
+from telethon.sessions import StringSession
 
 from bot import texts
 from bot.keyboards import K
@@ -36,7 +43,9 @@ class Handlers:
         self.conv = conv
         self.bots = bots
         self.bot: Optional[Client] = None
-        self.pending_group: dict[int, str] = {}  # creator_id -> room_id
+        self.pending_group: dict[int, str] = {}   # creator_id -> room_id
+        # link flow state: uid -> {"stage": ..., "phone": ..., "client": ..., "hash": ...}
+        self.link_state: dict[int, dict] = {}
 
     # ---- utility -----------------------------------------------------------
     async def resolve_usernames(self, ids: list) -> dict[int, str]:
@@ -64,6 +73,15 @@ class Handlers:
         if room and user_id in (room["creator_id"], room.get("partner_id") or 0):
             return room
         return None
+
+    async def _safe_edit(self, message: Message, text: str,
+                         reply_markup=None) -> None:
+        """edit_text with MessageNotModified suppression."""
+        try:
+            await message.edit_text(text, reply_markup=reply_markup,
+                                    parse_mode=enums.ParseMode.MARKDOWN)
+        except pyro_errors.MessageNotModified:
+            pass
 
     async def refresh_room_panel(self, room_id: str, chat_id: int) -> None:
         room = await self.db.get_room(room_id)
@@ -113,13 +131,133 @@ class Handlers:
         await message.reply_text(texts.start_text(),
                                  reply_markup=K.main_menu())
 
-    # ---- account link / disconnect (button-driven) -------------------------
-    async def _show_link_help(self, client: Client, chat_id: int) -> None:
+    # ---- account link flow (bot ke andar) ----------------------------------
+    async def _start_link_flow(self, client: Client, uid: int, chat_id: int) -> None:
+        self.bot = client
+        self.link_state[uid] = {"stage": "phone"}
         await self.bot.send_message(
-            chat_id, texts._LINK_HELP(), reply_markup=K.close_only(),
-            parse_mode=enums.ParseMode.MARKDOWN)
+            chat_id,
+            "🔗 **CONNECT ACCOUNT**\n\n"
+            "Send your phone number in international format (e.g. `+919876543210`).\n\n"
+            "_Your OTP and 2FA password are only used to create a session — "
+            "never stored in plaintext._",
+            reply_markup=K.cancel_only(uid))
+
+    async def _handle_link_input(self, client: Client, message: Message,
+                                 uid: int, text: str) -> None:
+        state = self.link_state.get(uid)
+        if not state:
+            return
+        stage = state.get("stage")
+        chat_id = message.chat.id
+
+        if stage == "phone":
+            phone = text.strip().replace(" ", "")
+            if not re.fullmatch(r"\+?\d{7,15}", phone):
+                await message.reply_text(
+                    "❌ Invalid phone number. Send in international format "
+                    "like `+919876543210`.",
+                    reply_markup=K.cancel_only(uid))
+                return
+            tclient = TelegramClient(StringSession(), CFG.API_ID, CFG.API_HASH)
+            await tclient.connect()
+            try:
+                sent = await tclient.send_code_request(phone)
+            except Exception as e:
+                await tclient.disconnect()
+                self.link_state.pop(uid, None)
+                await message.reply_text(
+                    f"❌ Could not send code: {type(e).__name__}.",
+                    reply_markup=K.main_menu())
+                return
+            state.update({"stage": "code", "phone": phone,
+                          "client": tclient, "hash": sent.phone_code_hash})
+            await message.reply_text(
+                "📩 OTP sent. Send the login code now.",
+                reply_markup=K.cancel_only(uid))
+            return
+
+        if stage == "code":
+            code = text.strip()
+            tclient: TelegramClient = state["client"]
+            phone = state["phone"]
+            code_hash = state["hash"]
+            try:
+                await tclient.sign_in(phone, code, phone_code_hash=code_hash)
+            except SessionPasswordNeededError:
+                state["stage"] = "password"
+                await message.reply_text(
+                    "🔐 Two-step verification is enabled. Send your 2FA password.")
+                return
+            except (PhoneCodeInvalidError, PhoneCodeExpiredError):
+                await message.reply_text(
+                    "❌ Invalid or expired code. Send the code again.",
+                    reply_markup=K.cancel_only(uid))
+                return
+            except Exception as e:
+                await message.reply_text(
+                    f"❌ Sign-in failed: {type(e).__name__}.",
+                    reply_markup=K.cancel_only(uid))
+                return
+            await self._finalize_link(uid, chat_id, tclient)
+            return
+
+        if stage == "password":
+            pwd = text.strip()
+            tclient: TelegramClient = state["client"]
+            try:
+                await tclient.sign_in(password=pwd)
+            except Exception as e:
+                await message.reply_text(
+                    f"❌ Wrong password ({type(e).__name__}). Try again.",
+                    reply_markup=K.cancel_only(uid))
+                return
+            await self._finalize_link(uid, chat_id, tclient)
+            return
+
+    async def _finalize_link(self, uid: int, chat_id: int,
+                             tclient: TelegramClient) -> None:
+        try:
+            session_str = tclient.session.save()
+            encrypted = CFG.fernet.encrypt(session_str.encode()).decode()
+            await self.db.save_session(uid, encrypted)
+            me = await tclient.get_me()
+            await self.db.upsert_user(uid, me.username)
+            self.link_state.pop(uid, None)
+            await tclient.disconnect()
+            await self.bot.send_message(
+                chat_id,
+                f"✅ Account connected as @{me.username or me.id}.\n\n"
+                "You can now use this account in rooms.",
+                reply_markup=K.main_menu())
+            # check if a room is waiting for this user's session
+            room = await self.db.get_room_of_participant(uid)
+            if room and room["status"] == "linking":
+                await self._maybe_ready_for_config(room["room_id"])
+        except Exception as e:
+            with contextlib.suppress(Exception):
+                await tclient.disconnect()
+            self.link_state.pop(uid, None)
+            await self.bot.send_message(
+                chat_id,
+                f"❌ Could not save session: {type(e).__name__}.",
+                reply_markup=K.main_menu())
+
+    async def _cancel_link_flow(self, uid: int, chat_id: int) -> None:
+        state = self.link_state.pop(uid, None)
+        if state and state.get("client"):
+            with contextlib.suppress(Exception):
+                await state["client"].disconnect()
+        await self.bot.send_message(
+            chat_id, "❌ Account linking cancelled.",
+            reply_markup=K.main_menu())
 
     async def _do_disconnect(self, client: Client, uid: int, chat_id: int) -> None:
+        # cancel any ongoing link flow
+        state = self.link_state.pop(uid, None)
+        if state and state.get("client"):
+            with contextlib.suppress(Exception):
+                await state["client"].disconnect()
         await self.db.delete_session(uid)
         await self.bots.disconnect_user(uid)
         await self.bot.send_message(
@@ -159,27 +297,29 @@ class Handlers:
                 reply_markup=K.close_only())
             return
 
-        await self.db.consume_invite(code, message.from_user.id)
-        await self.db.upsert_user(message.from_user.id,
-                                  message.from_user.username)
-        await self.db.update_room(inv["room_id"],
-                                  partner_id=message.from_user.id,
+        uid = message.from_user.id
+        await self.db.consume_invite(code, uid)
+        await self.db.upsert_user(uid, message.from_user.username)
+        await self.db.update_room(inv["room_id"], partner_id=uid,
                                   status="linking")
 
-        creator_sess = await self.db.get_session_enc(room["creator_id"])
-        creator_msg = ("✅ Creator's account is connected."
-                       if creator_sess else
-                       "⚠️ Creator's account is NOT connected yet.")
-        await message.reply_text(
-            f"✅ You joined room `{inv['room_id']}` as **Participant B**.\n\n"
-            f"{creator_msg}\n\n"
-            "**Next step**: BOTH participants must connect their accounts.\n"
-            "Press CONNECT ACCOUNT for instructions.",
-            reply_markup=K.linking(inv["room_id"], is_creator=False))
+        # ---- session check: agar partner ka session nahi, toh yahin CONNECT ACCOUNT dikhao
+        partner_sess = await self.db.get_session_enc(uid)
+        if not partner_sess:
+            await message.reply_text(
+                f"✅ You joined the room as **Participant B**.\n\n"
+                "⚠️ Your account is NOT connected yet. Connect it now to "
+                "continue — press CONNECT ACCOUNT below.",
+                reply_markup=K.linking_connect(inv["room_id"]))
+        else:
+            await message.reply_text(
+                f"✅ You joined the room as **Participant B**.\n\n"
+                "✅ Your account is connected.",
+                reply_markup=K.linking(inv["room_id"], is_creator=False))
         await self.send_room_event(
             inv["room_id"],
-            f"👥 @{message.from_user.username or message.from_user.id} joined "
-            f"your room `{inv['room_id']}` as Participant B.")
+            f"👥 @{message.from_user.username or uid} joined "
+            f"your room as Participant B.")
         await self._maybe_ready_for_config(inv["room_id"])
 
     async def _maybe_ready_for_config(self, room_id: str) -> None:
@@ -198,7 +338,8 @@ class Handlers:
                         await self.bot.send_message(
                             uid,
                             f"⚠️ {who} has not connected their account yet. "
-                            f"Use CONNECT ACCOUNT in the room panel.")
+                            f"Use CONNECT ACCOUNT to link now.",
+                            reply_markup=K.linking_connect(room_id))
             return
         await self.db.update_room(room_id, status="config")
         await self.send_room_event(
@@ -259,7 +400,7 @@ class Handlers:
         self.pending_group.pop(uid, None)
         await self.send_room_event(
             room_id,
-            f"🔍 Group `{group_id}` verified. You may now LOCK the room.")
+            "🔍 Target group verified. You may now LOCK the room.")
         await self.refresh_room_panel(room_id, message.chat.id)
 
     async def _resolve_group(self, client, raw: str) -> Optional[int]:
@@ -310,25 +451,25 @@ class Handlers:
 
         if data == "home":
             await query.answer()
-            await query.message.edit_text(texts.start_text(),
-                                          reply_markup=K.main_menu())
+            await self._safe_edit(query.message, texts.start_text(),
+                                  K.main_menu())
             return
         if data == "help":
             await query.answer()
             await query.message.reply_text(texts.help_text(),
                                            reply_markup=K.close_only())
             return
-        if data == "link:how":
+        if data == "link:how" or data == "account:connect":
             await query.answer()
-            await self._show_link_help(client, query.message.chat.id)
-            return
-        if data == "account:connect":
-            await query.answer()
-            await self._show_link_help(client, query.message.chat.id)
+            await self._start_link_flow(client, uid, query.message.chat.id)
             return
         if data == "account:disconnect":
             await query.answer()
             await self._do_disconnect(client, uid, query.message.chat.id)
+            return
+        if data == "account:cancel":
+            await query.answer()
+            await self._cancel_link_flow(uid, query.message.chat.id)
             return
 
         if kind == "room":
@@ -351,11 +492,13 @@ class Handlers:
 
         if arg == "create":
             if room_id not in ROOM_TYPES:
-                await query.message.edit_text(
+                await self._safe_edit(
+                    query.message,
                     "🏠 **CREATE ROOM**\n\nSelect room type:",
-                    reply_markup=K.room_type_menu())
+                    K.room_type_menu())
                 return
-            existing = await self.db.get_room_by_creator(uid)
+            # Ek user = ek active room (creator ya partner ke roop me)
+            existing = await self.db.get_room_of_participant(uid)
             if existing:
                 await query.answer(
                     "⚠️ You already have an active room. Close it first "
@@ -367,36 +510,52 @@ class Handlers:
             cfg = get_room_type(room_id)
             await self.db.create_room(new_id, uid, room_type=room_id)
             if cfg.get("needs_gender"):
-                await query.message.edit_text(
-                    f"🎭 **SELECT GENDERS FOR `{new_id}`**\n\n"
-                    "Participant A (you) aur Participant B (partner) ka gender "
-                    "select karo.\nYe flirting personalities decide karega.",
-                    reply_markup=K.gender_select(new_id))
+                await self._safe_edit(
+                    query.message,
+                    "🎭 **SELECT GENDERS**\n\n"
+                    "Select gender for Participant A (you) and Participant B "
+                    "(partner).\nThis decides the flirting personalities.",
+                    K.gender_select(new_id))
             else:
                 await self.refresh_room_panel(new_id, query.message.chat.id)
             return
 
         if arg == "join":
-            await query.message.edit_text(texts.join_text(),
-                                          reply_markup=K.close_only())
+            await self._safe_edit(query.message, texts.join_text(),
+                                  K.close_only())
             return
 
         if arg == "mine":
             rooms = await self.db.user_rooms(uid)
-            await query.message.edit_text(
-                texts.my_rooms_text(rooms, uid),
-                reply_markup=K.close_only())
+            if not rooms:
+                await self._safe_edit(
+                    query.message,
+                    "👤 **MY ROOMS**\n\nYou have no rooms yet.",
+                    K.close_only())
+                return
+            await self._safe_edit(
+                query.message, texts.my_rooms_header(),
+                K.my_rooms_kb(rooms, uid))
+            return
+
+        if arg == "open":
+            room = await self.is_room_participant(uid, room_id)
+            if not room:
+                await query.answer("⛔ Not your room.", show_alert=True)
+                return
+            await self.refresh_room_panel(room_id, query.message.chat.id)
             return
 
         if arg == "stats":
             g = await self.db.global_stats()
             rooms = await self.db.user_rooms(uid)
-            await query.message.edit_text(
+            await self._safe_edit(
+                query.message,
                 f"📊 **STATISTICS**\n\n"
                 f"Total rooms: {g['rooms']}\n"
                 f"Your rooms: {len(rooms)}\n"
                 f"Messages exchanged: {g['messages']}",
-                reply_markup=K.main_menu())
+                K.main_menu())
             return
 
         if arg == "statsroom":
@@ -412,8 +571,10 @@ class Handlers:
                        if room.get("stopped_at") else dt.datetime.utcnow())
                 dur = (f"\nSession duration: "
                        f"{int((end - start).total_seconds() // 60)} min")
+            rtype_cfg = get_room_type(room.get("room_type", "logical"))
             await query.message.reply_text(
-                f"📊 **Room {room_id}**\n\nMessages: {st['messages']}\n"
+                f"📊 **STATS — {rtype_cfg['label']}**\n\n"
+                f"Messages: {st['messages']}\n"
                 f"Participant A: {st['a']}\nParticipant B: {st['b']}{dur}",
                 reply_markup=K.close_only())
             return
@@ -476,14 +637,15 @@ class Handlers:
                 return
             with contextlib.suppress(Exception):
                 await self.conv.stop(room_id)
+            partner_id = room.get("partner_id")
             await self.db.remove_partner(room_id)
             await query.answer("✅ Partner removed.")
             await self.refresh_room_panel(room_id, query.message.chat.id)
-            if room.get("partner_id"):
+            if partner_id:
                 with contextlib.suppress(Exception):
                     await self.bot.send_message(
-                        room["partner_id"],
-                        f"🚫 You have been removed from room `{room_id}`.")
+                        partner_id,
+                        "🚫 You have been removed from the room.")
             return
 
         if arg == "close":
@@ -507,13 +669,23 @@ class Handlers:
             partner_id = room.get("partner_id")
             await self.db.close_room(room_id)
             await query.answer("🗑️ Room closed.")
-            await query.message.edit_text("🗑️ Room closed.",
-                                          reply_markup=K.main_menu())
+            # Redirect back to updated MY ROOMS list
+            rooms = await self.db.user_rooms(uid)
+            if not rooms:
+                await self._safe_edit(
+                    query.message,
+                    "🗑️ Room closed. You have no active rooms.",
+                    K.close_only())
+            else:
+                await self._safe_edit(
+                    query.message,
+                    "🗑️ Room closed.\n\n" + texts.my_rooms_header(),
+                    K.my_rooms_kb(rooms, uid))
             if partner_id:
                 with contextlib.suppress(Exception):
                     await self.bot.send_message(
                         partner_id,
-                        f"🗑️ Room `{room_id}` was closed by the creator.")
+                        "🗑️ The room was closed by the creator.")
             return
 
     # ---- group routes (creator only) ---------------------------------------
@@ -534,12 +706,12 @@ class Handlers:
             self.pending_group[uid] = room_id
             await query.message.reply_text(
                 "➕ **ADD GROUP**\n\n"
-                "Group link, @username, ya chat ID bhejo:\n"
+                "Send the group link, @username, or chat ID:\n"
                 "• `https://t.me/mygroup`\n"
                 "• `@mygroup`\n"
                 "• `-1001234567890`\n\n"
-                "Bot ko group me add karne ki zaroorat nahi — "
-                "participant ke account se verify hoga.",
+                "The bot does NOT need to be in the group — verification "
+                "happens via participant accounts.",
                 reply_markup=K.group_config(room_id),
                 parse_mode=enums.ParseMode.MARKDOWN)
             return
@@ -633,11 +805,12 @@ class Handlers:
             if not room:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
-            await query.message.edit_text(
-                f"🎭 **CHANGE GENDERS — `{room_id}`**\n\n"
+            await self._safe_edit(
+                query.message,
+                f"🎭 **CHANGE GENDERS**\n\n"
                 f"A = {(room.get('gender_a') or '?').title()}, "
                 f"B = {(room.get('gender_b') or '?').title()}",
-                reply_markup=K.gender_select(room_id))
+                K.gender_select(room_id))
             return
 
         if arg == "done":
@@ -660,10 +833,11 @@ class Handlers:
             else:
                 await self.db.update_room(room_id, gender_b=gender)
             room = await self.db.get_room(room_id)
-            await query.message.edit_text(
+            await self._safe_edit(
+                query.message,
                 f"✅ Set — A: {(room.get('gender_a') or '?').title()}, "
                 f"B: {(room.get('gender_b') or '?').title()}",
-                reply_markup=K.gender_select(room_id))
+                K.gender_select(room_id))
             return
 
     # ---- settings ----------------------------------------------------------
@@ -671,25 +845,28 @@ class Handlers:
                                    arg: str) -> None:
         await query.answer()
         if arg == "global":
-            await query.message.edit_text(
+            await self._safe_edit(
+                query.message,
                 "⚙️ **SETTINGS**\n\nPer-room settings are managed inside each "
                 "room. Open MY ROOMS → select a room → SETTINGS.",
-                reply_markup=K.main_menu())
+                K.main_menu())
             return
         room = await self.is_room_participant(uid, arg)
         if not room:
             await query.answer("⛔ Not your room.", show_alert=True)
             return
         s = await self.db.get_settings(arg)
-        await query.message.edit_text(
-            f"⚙️ **ROOM SETTINGS — {arg}**\n\n"
+        rtype_cfg = get_room_type(room.get("room_type", "logical"))
+        await self._safe_edit(
+            query.message,
+            f"⚙️ **ROOM SETTINGS — {rtype_cfg['label']}**\n\n"
             f"Topic: {s.get('topic', '—')}\n"
             f"Interval: {s.get('interval', '-')}s · "
             f"Max msgs: {s.get('max_messages', '-')}\n"
             f"Session: {s.get('session_minutes', '-')}min · "
             f"History: {s.get('history_len', '-')}\n"
             f"Daily limit: {s.get('daily_limit', '-')}",
-            reply_markup=K.settings_menu(arg))
+            K.settings_menu(arg))
         return
 
     CYCLES = {
@@ -742,12 +919,17 @@ class Handlers:
         await self.db.update_settings(room_id, **{field: nxt})
         await self._route_settings_view(query, uid, room_id)
 
-    # ---- incoming text (invite code + group input) -------------------------
+    # ---- incoming text (invite code + group input + link flow) -------------
     async def on_text(self, client: Client, message: Message) -> None:
         if not message.text or message.chat.type != enums.ChatType.PRIVATE:
             return
         uid = message.from_user.id
         text = message.text.strip()
+
+        # link flow?
+        if uid in self.link_state:
+            await self._handle_link_input(client, message, uid, text)
+            return
 
         # pending group config?
         room_id = self.pending_group.get(uid)
@@ -759,7 +941,3 @@ class Handlers:
         code = text.upper()
         if re.fullmatch(r"[A-Z2-9]{8}", code):
             await self._accept_invite(client, message, code)
-
-    # ---- /link /disconnect removed — now button-driven ---------------------
-    # (cmd_link and cmd_disconnect are no longer needed; buttons call
-    #  _show_link_help and _do_disconnect directly)
