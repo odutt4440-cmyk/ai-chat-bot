@@ -1,5 +1,6 @@
 """
 bot/texts.py — UI text builders for room panels and help messages.
+(Updated: Hidden room_id & group_id from UI, added MY ROOMS header)
 """
 from __future__ import annotations
 
@@ -44,7 +45,7 @@ def room_status_text(room: dict, settings: dict,
         gender_line = f"\n🎭 A: {ga} · B: {gb}"
 
     return (
-        f"🏠 ROOM `{room['room_id']}`\n\n"
+        f"🏠 **ROOM**\n\n"
         f"📂 Type: {rtype_label}{gender_line}\n"
         f"👤 Creator: {creator}\n"
         f"👥 Partner: {partner}\n"
@@ -77,8 +78,7 @@ def control_panel_text(room: dict, settings: dict,
         gender_line = f"🎭 A: {ga} · B: {gb}\n"
 
     return (
-        f"🤖 AI CONVERSATION ROOM\n\n"
-        f"Room: `{room['room_id']}`\n"
+        f"🤖 **AI CONVERSATION ROOM**\n\n"
         f"Type: {rtype_label}\n"
         f"Status: {STATUS_LABEL.get(room['status'], room['status'])}\n\n"
         f"{gender_line}"
@@ -96,7 +96,7 @@ def members_text(room: dict, usernames: dict[int, str]) -> str:
     creator = _user_display(usernames, room["creator_id"], "Unknown")
     partner = _user_display(usernames, room.get("partner_id"), "No partner yet")
     return (
-        f"👥 **MEMBERS — `{room['room_id']}`**\n\n"
+        f"👥 **MEMBERS**\n\n"
         f"👤 Creator (A): {creator}\n"
         f"👥 Partner (B): {partner}\n\n"
         f"_You can remove the partner. Room will return to 'waiting' "
@@ -108,7 +108,6 @@ def confirm_remove_text(room: dict, usernames: dict[int, str]) -> str:
     partner = _user_display(usernames, room.get("partner_id"), "Unknown")
     return (
         f"🚫 **REMOVE PARTNER?**\n\n"
-        f"Room: `{room['room_id']}`\n"
         f"Partner: {partner}\n\n"
         f"This will:\n"
         f"• Remove the partner from this room\n"
@@ -122,7 +121,6 @@ def confirm_remove_text(room: dict, usernames: dict[int, str]) -> str:
 def confirm_close_text(room: dict) -> str:
     return (
         f"🗑️ **CLOSE ROOM?**\n\n"
-        f"Room: `{room['room_id']}`\n\n"
         f"This will:\n"
         f"• Stop any active conversation\n"
         f"• Permanently close this room\n"
@@ -136,7 +134,6 @@ def confirm_close_text(room: dict) -> str:
 def invite_text(room_id: str, code: str, link: str, ttl_minutes: int) -> str:
     return (
         f"📨 **INVITATION CREATED**\n\n"
-        f"Room: `{room_id}`\n"
         f"Code: `{code}`\n"
         f"Expires in {ttl_minutes} minutes.\n\n"
         f"Share this link with your partner:\n{link}\n\n"
@@ -144,17 +141,9 @@ def invite_text(room_id: str, code: str, link: str, ttl_minutes: int) -> str:
     )
 
 
-def my_rooms_text(rooms: list[dict], uid: int) -> str:
-    if not rooms:
-        return "👤 **MY ROOMS**\n\nYou have no rooms yet."
-    lines = []
-    for r in rooms:
-        role = "creator" if r["creator_id"] == uid else "partner"
-        rtype = get_room_type(r.get("room_type", "logical"))
-        status = STATUS_LABEL.get(r["status"], r["status"])
-        lines.append(
-            f"• `{r['room_id']}` — {rtype['label']} — {status} ({role})")
-    return "👤 **MY ROOMS**\n\n" + "\n".join(lines)
+def my_rooms_header() -> str:
+    """Header for MY ROOMS list (buttons will be added by keyboard)."""
+    return "👤 **MY ROOMS**\n\nSelect a room to open its panel:"
 
 
 def join_text() -> str:
@@ -166,17 +155,18 @@ def join_text() -> str:
 
 
 def _LINK_HELP() -> str:
+    """Link help — bot ke andar OTP flow ke liye."""
     return (
         "🔗 **ACCOUNT CONNECTION**\n\n"
-        "Telegram phone authorization (OTP + optional 2FA) cannot be done safely "
-        "inside a bot chat, so linking happens in a secure terminal session on "
-        "the machine running this bot:\n\n"
-        "```\npython main.py --link <YOUR_TELEGRAM_USER_ID>\n```\n"
-        "Your login code and 2FA password are entered via hidden input (getpass), "
-        "never sent to the bot, never logged, and never stored in plaintext. "
-        "Only a Fernet-encrypted session string is saved.\n\n"
-        "After both participants link, press REFRESH STATUS in the room.\n\n"
-        "To unlink: `/disconnect` in this chat."
+        "Account linking happens right here in this chat, step by step:\n\n"
+        "1. Send your phone number in international format "
+        "(e.g. `+919876543210`).\n"
+        "2. Telegram sends you a login code — send that code here.\n"
+        "3. If two-step verification is enabled, send your 2FA password.\n\n"
+        "Your session is Fernet-encrypted before saving to MongoDB. "
+        "OTP/2FA are never stored in plaintext.\n\n"
+        "After connecting, you can use this account in rooms.\n"
+        "To unlink: press 🔌 DISCONNECT in the main menu."
     )
 
 
@@ -186,10 +176,13 @@ def help_text() -> str:
         "• **CREATE ROOM** — pick a room type (flirting / logical), "
         "invite a partner.\n"
         "• **JOIN ROOM** — accept an invitation code/link as Participant B.\n"
-        "• **Account connection** — `/link` for secure terminal authorization. "
+        "• **CONNECT ACCOUNT** — button in main menu. Connects your Telegram "
+        "account right here in chat (phone → OTP → optional 2FA). "
         "Both participants must connect before START.\n"
-        "• **Group config** — add bot to the target group, creator sends "
-        "`/setgroup` there.\n"
+        "• **DISCONNECT** — button in main menu to remove your session.\n"
+        "• **Group config** — press ADD GROUP, send the group link / "
+        "@username / chat ID in DM. **The bot does NOT need to be in the group** "
+        "— verification happens via participant accounts.\n"
         "• **START / PAUSE / RESUME / STOP** — both participants can use these.\n"
         "• **STOP → START** continues the same discussion (history kept).\n"
         "• **Manual replies** in the group are picked up naturally by the AI.\n"
@@ -207,5 +200,7 @@ def start_text() -> str:
         "the AI talk for you.\n\n"
         "💕 **Flirting Room** — male/female characters, English flirty talk\n"
         "🧠 **Logical Room** — casual Hinglish logical discussion\n\n"
+        "➤ First time? Press 🔗 **CONNECT ACCOUNT** to link your Telegram "
+        "account (phone → OTP → 2FA right here in chat).\n"
         "➤ Use the buttons below to navigate."
     )
