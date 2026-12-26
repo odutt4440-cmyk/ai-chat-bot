@@ -53,6 +53,25 @@ class K:
             [InlineKeyboardButton("❓ HELP", callback_data="help")],
         ])
 
+    # ---- MY ROOMS list (buttons per room) ----------------------------------
+    @staticmethod
+    def my_rooms_kb(rooms: list[dict], uid: int) -> InlineKeyboardMarkup:
+        rows = []
+        for r in rooms:
+            role = "👑" if r["creator_id"] == uid else "👥"
+            rtype = "💕" if r.get("room_type") == "flirting" else "🧠"
+            status_emoji = {
+                "waiting": "⏳", "linking": "🔗", "config": "⚙️",
+                "ready": "✅", "active": "▶️", "paused": "⏸️",
+                "stopped": "⏹️",
+            }.get(r["status"], "•")
+            rows.append([InlineKeyboardButton(
+                f"{rtype} {status_emoji} {r['room_id']} {role}",
+                callback_data=f"room:open:{r['room_id']}")])
+        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="home",
+                                          style=_style("default"))])
+        return InlineKeyboardMarkup(rows)
+
     # ---- room type menu (dynamic from ROOM_TYPES) --------------------------
     @staticmethod
     def room_type_menu() -> InlineKeyboardMarkup:
@@ -96,7 +115,7 @@ class K:
         else:
             rows.append([InlineKeyboardButton(
                 "⚙️ SETTINGS", callback_data=f"set:room:{room_id}")])
-        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="home",
+        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="room:mine",
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
 
@@ -115,9 +134,35 @@ class K:
             rows.append([InlineKeyboardButton(
                 "🗑️ CLOSE ROOM", callback_data=f"room:close:{room_id}",
                 style=_style("danger"))])
-        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="home",
+        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="room:mine",
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
+
+    # ---- linking connect (join pe session nahi — sirf CONNECT ACCOUNT) -----
+    @staticmethod
+    def linking_connect(room_id: str) -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔗 CONNECT ACCOUNT",
+                                  callback_data="account:connect",
+                                  style=_style("success"))],
+            [InlineKeyboardButton("🔄 REFRESH STATUS",
+                                  callback_data=f"room:refresh:{room_id}",
+                                  style=_style("primary"))],
+            [InlineKeyboardButton("🗑️ CLOSE ROOM",
+                                  callback_data=f"room:close:{room_id}",
+                                  style=_style("danger"))],
+            [InlineKeyboardButton("⬅️ BACK", callback_data="room:mine",
+                                  style=_style("default"))],
+        ])
+
+    # ---- cancel only (link flow ke liye) -----------------------------------
+    @staticmethod
+    def cancel_only(uid: int) -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup([
+            [InlineKeyboardButton("❌ CANCEL",
+                                  callback_data="account:cancel",
+                                  style=_style("danger"))],
+        ])
 
     # ---- group config panel (creator only) ---------------------------------
     @staticmethod
@@ -130,7 +175,7 @@ class K:
              InlineKeyboardButton("🗑️ CLOSE ROOM",
                                   callback_data=f"room:close:{room_id}",
                                   style=_style("danger"))],
-            [InlineKeyboardButton("⬅️ BACK", callback_data="home",
+            [InlineKeyboardButton("⬅️ BACK", callback_data="room:mine",
                                   style=_style("default"))],
         ])
 
@@ -166,7 +211,7 @@ class K:
                 InlineKeyboardButton(
                     "🗑️ CLOSE ROOM", callback_data=f"room:close:{room_id}",
                     style=_style("danger"))])
-        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="home",
+        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="room:mine",
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
 
@@ -200,7 +245,7 @@ class K:
                 InlineKeyboardButton(
                     "🗑️ CLOSE ROOM", callback_data=f"room:close:{room_id}",
                     style=_style("danger"))])
-        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="home",
+        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="room:mine",
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
 
@@ -248,7 +293,7 @@ class K:
         return InlineKeyboardMarkup([
             [InlineKeyboardButton("🔓 UNLOCK ROOM",
                                   callback_data=f"grp:unlock:{room_id}")],
-            [InlineKeyboardButton("⬅️ BACK", callback_data="home",
+            [InlineKeyboardButton("⬅️ BACK", callback_data="room:mine",
                                   style=_style("default"))],
         ])
 
