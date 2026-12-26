@@ -1,7 +1,10 @@
 """
 bot/handlers.py — All bot handlers: callbacks, /start, invite flow.
 
-Button-only flow (sirf /start command hai).
+Button-only flow:
+  - Sirf /start command hai (private chat me).
+  - /link, /disconnect, /setgroup — sab hata diye. Buttons se hoga.
+  - Group config button se — bot group me add nahi karna.
 """
 from __future__ import annotations
 
@@ -110,6 +113,27 @@ class Handlers:
         await message.reply_text(texts.start_text(),
                                  reply_markup=K.main_menu())
 
+    # ---- account link / disconnect (button-driven) -------------------------
+    async def _show_link_help(self, client: Client, chat_id: int) -> None:
+        await self.bot.send_message(
+            chat_id, texts._LINK_HELP(), reply_markup=K.close_only(),
+            parse_mode=enums.ParseMode.MARKDOWN)
+
+    async def _do_disconnect(self, client: Client, uid: int, chat_id: int) -> None:
+        await self.db.delete_session(uid)
+        await self.bots.disconnect_user(uid)
+        await self.bot.send_message(
+            chat_id,
+            "🔌 Your account session was removed. You can re-link anytime "
+            "from the main menu → CONNECT ACCOUNT.",
+            reply_markup=K.main_menu())
+        room = await self.db.get_room_of_participant(uid)
+        if room:
+            await self.send_room_event(
+                room["room_id"],
+                f"🔌 A participant disconnected their account in "
+                f"`{room['room_id']}`.")
+
     # ---- invite accept -----------------------------------------------------
     async def _accept_invite(self, client: Client, message: Message,
                              code: str) -> None:
@@ -150,9 +174,7 @@ class Handlers:
             f"✅ You joined room `{inv['room_id']}` as **Participant B**.\n\n"
             f"{creator_msg}\n\n"
             "**Next step**: BOTH participants must connect their accounts.\n"
-            "• You: run `python main.py --link <YOUR_USER_ID>` (terminal)\n"
-            "• Creator: same command with their user id\n\n"
-            "Press HOW TO CONNECT for instructions.",
+            "Press CONNECT ACCOUNT for instructions.",
             reply_markup=K.linking(inv["room_id"], is_creator=False))
         await self.send_room_event(
             inv["room_id"],
@@ -176,7 +198,7 @@ class Handlers:
                         await self.bot.send_message(
                             uid,
                             f"⚠️ {who} has not connected their account yet. "
-                            f"Run `python main.py --link <user_id>` in terminal.")
+                            f"Use CONNECT ACCOUNT in the room panel.")
             return
         await self.db.update_room(room_id, status="config")
         await self.send_room_event(
@@ -184,49 +206,85 @@ class Handlers:
             "🔗 Both accounts connected! Creator: configure the target group.")
         await self.refresh_room_panel(room_id, room["creator_id"])
 
-    # ---- /setgroup ---------------------------------------------------------
-    async def cmd_setgroup(self, client: Client, message: Message) -> None:
-        uid = message.from_user.id if message.from_user else 0
-        room_id = self.pending_group.get(uid)
-        if not room_id:
-            return
+    # ---- group config via userbot (no bot in group) ------------------------
+    async def _handle_group_input(self, client: Client, message: Message,
+                                  uid: int, room_id: str, raw: str) -> None:
         room = await self.db.get_room(room_id)
         if not room or room["creator_id"] != uid or room["status"] != "config":
+            self.pending_group.pop(uid, None)
             return
-        await self._verify_group(client, message.chat.id, room_id)
 
-    async def _verify_group(self, client: Client, chat_id: int,
-                            room_id: str) -> None:
-        room = await self.db.get_room(room_id)
-        if not room:
-            return
         try:
-            member = await client.get_chat_member(chat_id, "me")
-            can_post = (getattr(member, "can_send_messages", False)
-                        or member.status == enums.ChatMemberStatus.ADMINISTRATOR
-                        or member.status == enums.ChatMemberStatus.OWNER)
-            if not can_post:
-                raise pyro_errors.UserRestriction(None)
-            test = await client.send_message(
-                chat_id, "✅ Group verified for this AI room.")
-            await test.delete()
-        except pyro_errors.FloodWait as e:
-            await asyncio.sleep(e.value)
-            await self.send_room_event(
-                room_id, "⏳ Rate limited while verifying. Try again.")
+            creator_client = await self.bots.start_client(room["creator_id"])
+        except Exception:
+            await message.reply_text(
+                "⚠️ Creator's account not connected. Use CONNECT ACCOUNT first.",
+                reply_markup=K.close_only())
             return
-        except pyro_errors.RPCError as e:
-            await self.send_room_event(
-                room_id,
-                f"❌ Group verification failed: missing messaging permissions "
-                f"({type(e).__name__}). Add the bot and check its rights.")
+
+        group_id = await self._resolve_group(creator_client, raw)
+        if not group_id:
+            await message.reply_text(
+                f"❌ Could not resolve `{raw}`.\n\n"
+                "Make sure the creator's account is a member of that group, "
+                "and try again with the link, @username, or chat ID.",
+                reply_markup=K.group_config(room_id))
             return
-        await self.db.update_room(room_id, group_id=chat_id)
-        self.pending_group.pop(room["creator_id"], None)
+
+        if not await self._verify_send(creator_client, group_id):
+            await message.reply_text(
+                "❌ Creator's account cannot send messages in that group.\n"
+                "Make sure you're a member and not restricted.",
+                reply_markup=K.group_config(room_id))
+            return
+
+        if room.get("partner_id"):
+            try:
+                partner_client = await self.bots.start_client(
+                    room["partner_id"])
+                if not await self._verify_send(partner_client, group_id):
+                    await message.reply_text(
+                        "⚠️ Creator can send, but partner cannot.\n"
+                        "Partner must be a member of that group.",
+                        reply_markup=K.group_config(room_id))
+                    return
+            except Exception:
+                await message.reply_text(
+                    "⚠️ Partner's account not connected yet. "
+                    "Ask partner to CONNECT ACCOUNT first.",
+                    reply_markup=K.group_config(room_id))
+                return
+
+        await self.db.update_room(room_id, group_id=group_id)
+        self.pending_group.pop(uid, None)
         await self.send_room_event(
             room_id,
-            f"🔍 Group `{chat_id}` verified. You may now LOCK the room.")
-        await self.refresh_room_panel(room_id, room["creator_id"])
+            f"🔍 Group `{group_id}` verified. You may now LOCK the room.")
+        await self.refresh_room_panel(room_id, message.chat.id)
+
+    async def _resolve_group(self, client, raw: str) -> Optional[int]:
+        raw = raw.strip()
+        m = re.match(r"https?://t\.me/(\+?[\w-]+)", raw)
+        if m:
+            raw = m.group(1)
+        if raw.startswith("@"):
+            raw = raw[1:]
+        if re.fullmatch(r"-?\d+", raw):
+            return int(raw)
+        try:
+            entity = await client.get_entity(raw)
+            return entity.id
+        except Exception:
+            return None
+
+    async def _verify_send(self, client, group_id: int) -> bool:
+        try:
+            msg = await client.send_message(
+                group_id, "✅ Group verified for this AI room.")
+            await msg.delete()
+            return True
+        except Exception:
+            return False
 
     # ---- callback router ---------------------------------------------------
     async def on_callback(self, client: Client, query: CallbackQuery) -> None:
@@ -262,9 +320,15 @@ class Handlers:
             return
         if data == "link:how":
             await query.answer()
-            await query.message.reply_text(
-                texts._LINK_HELP(), reply_markup=K.close_only(),
-                parse_mode=enums.ParseMode.MARKDOWN)
+            await self._show_link_help(client, query.message.chat.id)
+            return
+        if data == "account:connect":
+            await query.answer()
+            await self._show_link_help(client, query.message.chat.id)
+            return
+        if data == "account:disconnect":
+            await query.answer()
+            await self._do_disconnect(client, uid, query.message.chat.id)
             return
 
         if kind == "room":
@@ -470,25 +534,19 @@ class Handlers:
             self.pending_group[uid] = room_id
             await query.message.reply_text(
                 "➕ **ADD GROUP**\n\n"
-                "1. Add this bot to your target group (with send permission).\n"
-                "2. In that group, the creator sends: `/setgroup`\n"
-                "3. The bot verifies access and messaging permissions.",
-                reply_markup=K.group_config(room_id))
-            return
-
-        if arg == "verify":
-            await query.answer("Verifying…")
-            if not room.get("group_id"):
-                await query.message.reply_text(
-                    "❌ No group configured yet. Use ADD GROUP first.",
-                    reply_markup=K.group_config(room_id))
-                return
-            await self._verify_group(client, room["group_id"], room_id)
+                "Group link, @username, ya chat ID bhejo:\n"
+                "• `https://t.me/mygroup`\n"
+                "• `@mygroup`\n"
+                "• `-1001234567890`\n\n"
+                "Bot ko group me add karne ki zaroorat nahi — "
+                "participant ke account se verify hoga.",
+                reply_markup=K.group_config(room_id),
+                parse_mode=enums.ParseMode.MARKDOWN)
             return
 
         if arg == "lock":
             if not room.get("group_id"):
-                await query.answer("Verify a group before locking.",
+                await query.answer("Configure a group before locking.",
                                    show_alert=True)
                 return
             for p in (room["creator_id"], room.get("partner_id")):
@@ -524,8 +582,7 @@ class Handlers:
 
         if action == "start":
             if room["status"] == "active":
-                await query.answer("Already running.",
-                                   show_alert=True)
+                await query.answer("Already running.", show_alert=True)
                 return
             ok, msg = await self.conv.start(room_id)
             await query.answer(msg, show_alert=not ok)
@@ -685,27 +742,24 @@ class Handlers:
         await self.db.update_settings(room_id, **{field: nxt})
         await self._route_settings_view(query, uid, room_id)
 
-    # ---- incoming text (invitation codes) ----------------------------------
+    # ---- incoming text (invite code + group input) -------------------------
     async def on_text(self, client: Client, message: Message) -> None:
         if not message.text or message.chat.type != enums.ChatType.PRIVATE:
             return
-        code = message.text.strip().upper()
+        uid = message.from_user.id
+        text = message.text.strip()
+
+        # pending group config?
+        room_id = self.pending_group.get(uid)
+        if room_id:
+            await self._handle_group_input(client, message, uid, room_id, text)
+            return
+
+        # invite code?
+        code = text.upper()
         if re.fullmatch(r"[A-Z2-9]{8}", code):
             await self._accept_invite(client, message, code)
 
-    # ---- /link /disconnect -------------------------------------------------
-    async def cmd_link(self, client: Client, message: Message) -> None:
-        await message.reply_text(texts._LINK_HELP(),
-                                 parse_mode=enums.ParseMode.MARKDOWN)
-
-    async def cmd_disconnect(self, client: Client, message: Message) -> None:
-        await self.db.delete_session(message.from_user.id)
-        await self.bots.disconnect_user(message.from_user.id)
-        await message.reply_text(
-            "🔌 Your account session was removed. Re-link with `/link`.")
-        room = await self.db.get_room_of_participant(message.from_user.id)
-        if room:
-            await self.send_room_event(
-                room["room_id"],
-                f"🔌 A participant disconnected their account in "
-                f"`{room['room_id']}`.")
+    # ---- /link /disconnect removed — now button-driven ---------------------
+    # (cmd_link and cmd_disconnect are no longer needed; buttons call
+    #  _show_link_help and _do_disconnect directly)
