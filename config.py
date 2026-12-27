@@ -53,7 +53,7 @@ class Config:
     }
     DEFAULT_MODELS = {
         "openai": "gpt-4o-mini",
-        "groq": "llama-3.3-70b-versatile",
+        "groq": "openai/gpt-oss-120b",
         "openrouter": "openai/gpt-4o-mini",
         "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
         "custom": "default",
