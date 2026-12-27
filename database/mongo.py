@@ -1,5 +1,6 @@
 """
 database/mongo.py — MongoDB (motor) persistence layer.
+(Updated: language field added to rooms/settings)
 """
 from __future__ import annotations
 
@@ -58,7 +59,8 @@ class Database:
 
     # ---- rooms -------------------------------------------------------------
     async def create_room(self, room_id: str, creator_id: int,
-                          room_type: str = "flirting") -> None:
+                          room_type: str = "flirting",
+                          language: str = "hinglish") -> None:
         await self.db.rooms.insert_one({
             "_id": room_id,
             "room_id": room_id,
@@ -66,6 +68,7 @@ class Database:
             "partner_id": None,
             "status": "waiting",
             "room_type": room_type,
+            "language": language,          # english | hinglish | mixed
             "gender_a": "male",
             "gender_b": "female",
             "group_id": None,
