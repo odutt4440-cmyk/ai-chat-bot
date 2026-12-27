@@ -5,6 +5,11 @@ Naya room type add karna ho toh:
   1. ai/personalities.py me 2 personalities likho.
   2. Yahan ROOM_TYPES me entry add karo.
   Bas — menu, panel, language guard sab automatically handle ho jayega.
+
+Language system:
+  - Har room ki apni language hoti hai: english | hinglish | mixed.
+  - Room settings se cycle hoti hai.
+  - AI engine + language guard isi ko follow karte hain.
 """
 from __future__ import annotations
 
@@ -15,19 +20,53 @@ from ai.personalities import (
     LOGICAL_A, LOGICAL_B,
 )
 
+# ---- Language registry -----------------------------------------------------
+LANGUAGES = {
+    "english": {
+        "label": "🇬🇧 English",
+        "short": "English",
+        "guard": "english",
+    },
+    "hinglish": {
+        "label": "🇮🇳 Hinglish",
+        "short": "Hinglish",
+        "guard": "hinglish",
+    },
+    "mixed": {
+        "label": "🔀 Mixed (English + Hinglish)",
+        "short": "Mixed",
+        "guard": "hinglish",
+    },
+}
+
+LANGUAGE_ORDER = ["english", "hinglish", "mixed"]
+
+
+def get_language(key: Optional[str]) -> dict:
+    return LANGUAGES.get(key or "hinglish", LANGUAGES["hinglish"])
+
+
+def next_language(current: Optional[str]) -> str:
+    cur = current or "hinglish"
+    if cur not in LANGUAGE_ORDER:
+        return LANGUAGE_ORDER[0]
+    return LANGUAGE_ORDER[(LANGUAGE_ORDER.index(cur) + 1) % len(LANGUAGE_ORDER)]
+
+
+# ---- Room type registry ----------------------------------------------------
 ROOM_TYPES = {
     "flirting": {
         "label": "💕 FLIRTING ROOM",
         "description": "Male/female character, flirty talk, tagging each other",
         "needs_gender": True,
-        "language": "english",
+        "language": "hinglish",        # default language for this room type
         "style": "success",            # -> enums.ButtonStyle.SUCCESS
         "persona_a": {"male": FLIRT_MALE_A, "female": FLIRT_FEMALE_A},
         "persona_b": {"male": FLIRT_MALE_B, "female": FLIRT_FEMALE_B},
     },
     "logical": {
         "label": "🧠 LOGICAL ROOM",
-        "description": "Casual Hinglish logical discussion, no gender role-play",
+        "description": "Casual logical discussion, no gender role-play",
         "needs_gender": False,
         "language": "hinglish",
         "style": "primary",
