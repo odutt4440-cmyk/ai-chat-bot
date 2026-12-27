@@ -1,5 +1,6 @@
 """
 ai/engine.py — OpenAI-compatible chat completion client.
+(Updated: 429 retry-after support, better error logging)
 """
 from __future__ import annotations
 
@@ -37,7 +38,6 @@ class AIEngine:
         messages = [{"role": "system", "content": system}]
         for h in history:
             if h["role"] == "system":
-                # third-person context — inject as user-side note
                 messages.append({"role": "user", "content": h["text"]})
                 continue
             messages.append({
@@ -62,6 +62,10 @@ class AIEngine:
                     f"{CFG.ai_base.rstrip('/')}/chat/completions", json=payload
                 ) as resp:
                     if resp.status == 429:
+                        retry_after = int(resp.headers.get("retry-after", 10))
+                        log.warning("AI 429 rate limit — waiting %ss (attempt %s)",
+                                    retry_after, attempt)
+                        await asyncio.sleep(retry_after + 1)
                         raise aiohttp.ClientResponseError(
                             resp.request_info, resp.history, status=resp.status)
                     resp.raise_for_status()
@@ -70,6 +74,7 @@ class AIEngine:
                     return re.sub(r"^(Participant [AB]:\s*)+", "", text)
             except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, IndexError) as e:
                 last_err = e
+                log.warning("AI attempt %s failed: %s", attempt, type(e).__name__)
                 await asyncio.sleep(2 ** attempt)
         raise RuntimeError(
             f"AI request failed after {CFG.MAX_AI_RETRIES} retries: {last_err}")
