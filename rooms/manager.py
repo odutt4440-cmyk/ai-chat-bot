@@ -3,9 +3,10 @@ rooms/manager.py — ConversationManager: START/PAUSE/RESUME/STOP + AI loop.
 
 Updates:
   - Speed button priority (fast=5s, normal=12s, slow=25s).
+  - ZERO emojis (strict).
   - Proper Quote/Reply (reply_to=last tg_msg_id) — AI text me quote NAHI karega.
-  - 3-4 emojis per message.
   - Strong spelling/grammar rule (zero typos).
+  - AI 429 retry with longer backoff.
   - @tag ONLY first message; replies without tag.
 """
 from __future__ import annotations
@@ -186,11 +187,12 @@ class ConversationManager:
             partner_gender = (room.get("gender_b") if role == "A"
                               else room.get("gender_a")) or "female"
 
-            # ---- strict style + spelling + NO double-quote -----------------
+            # ---- strict style + spelling + NO double-quote + NO emoji ------
             short_style = (
                 "\nSTYLE: Keep it SHORT — max 1-2 lines (<= 160 chars). "
-                "Use 3-4 natural emojis. Sound like a real human, not an AI. "
-                "STRICT: Zero spelling mistakes, proper grammar, no broken words, "
+                "STRICT: ZERO emojis. No emoji at all. Plain text only. "
+                "Sound like a real human, not an AI. "
+                "Zero spelling mistakes, proper grammar, no broken words, "
                 "no random gibberish. Write clean Roman script only. "
                 "CRITICAL: Write ONLY your own fresh reply text. "
                 "DO NOT repeat, copy, or quote the other person's message. "
@@ -225,11 +227,11 @@ class ConversationManager:
                     tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
                         prompt = (f"Start the flirting chat now.{tag_part} "
-                                  f"Short, playful, {lang_word}, 3-4 emojis. "
+                                  f"Short, playful, {lang_word}. NO emojis. "
                                   f"Zero spelling mistakes.")
                     else:
                         prompt = (f"Start a casual logical chat.{tag_part} "
-                                  f"Short, casual {lang_word}, 3-4 emojis. "
+                                  f"Short, casual {lang_word}. NO emojis. "
                                   f"Zero spelling mistakes.")
                 else:
                     last_b = next((h["text"] for h in reversed(history)
@@ -238,24 +240,24 @@ class ConversationManager:
                         prompt = (f"They said: \"{last_b}\". "
                                   f"Write ONLY your own fresh reply "
                                   f"(do NOT repeat or quote their words). "
-                                  f"Short, flirty {lang_word}, 3-4 emojis. "
+                                  f"Short, flirty {lang_word}. NO emojis. "
                                   f"DO NOT @tag anyone. Zero spelling mistakes.")
                     else:
                         prompt = (f"They said: \"{last_b}\". "
                                   f"Write ONLY your own fresh reply "
                                   f"(do NOT repeat or quote their words). "
-                                  f"Short, casual {lang_word}, 3-4 emojis. "
+                                  f"Short, casual {lang_word}. NO emojis. "
                                   f"DO NOT @tag anyone. Zero spelling mistakes.")
             else:
                 if is_first:
                     tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
                         prompt = (f"Start the flirting chat now.{tag_part} "
-                                  f"Short, playful, {lang_word}, 3-4 emojis. "
+                                  f"Short, playful, {lang_word}. NO emojis. "
                                   f"Zero spelling mistakes.")
                     else:
                         prompt = (f"Start a casual logical chat.{tag_part} "
-                                  f"Short, casual {lang_word}, 3-4 emojis. "
+                                  f"Short, casual {lang_word}. NO emojis. "
                                   f"Zero spelling mistakes.")
                 else:
                     last_a = next((h["text"] for h in reversed(history)
@@ -264,13 +266,13 @@ class ConversationManager:
                         prompt = (f"They said: \"{last_a}\". "
                                   f"Write ONLY your own fresh reply "
                                   f"(do NOT repeat or quote their words). "
-                                  f"Short, flirty {lang_word}, 3-4 emojis. "
+                                  f"Short, flirty {lang_word}. NO emojis. "
                                   f"DO NOT @tag anyone. Zero spelling mistakes.")
                     else:
                         prompt = (f"They said: \"{last_a}\". "
                                   f"Write ONLY your own fresh reply "
                                   f"(do NOT repeat or quote their words). "
-                                  f"Short, casual {lang_word}, 3-4 emojis. "
+                                  f"Short, casual {lang_word}. NO emojis. "
                                   f"DO NOT @tag anyone. Zero spelling mistakes.")
 
             prompt = tp_prefix + prompt
@@ -282,7 +284,8 @@ class ConversationManager:
                           room_id, type(e).__name__)
                 await self.notify.send_room_event(
                     room_id, "⚠️ AI provider error — retrying shortly.")
-                await asyncio.sleep(15)
+                # Longer wait so rate limit resets (429)
+                await asyncio.sleep(30)
                 continue
 
             # strip accidental '>' quote lines
