@@ -5,7 +5,7 @@ Button-only flow:
   - Sirf /start command hai.
   - Account linking bot ke andar (DM me OTP/2FA).
   - Room creation ke baad Language select (English / Hinglish / Mixed).
-  - Settings: Speed (fast/normal/slow) + Reply Quote (ON/OFF).
+  - Panel me direct Speed (fast/normal/slow) + Reply Quote (ON/OFF) control.
 """
 from __future__ import annotations
 
@@ -930,7 +930,6 @@ class Handlers:
             f"Language: {lang_cfg['label']}\n"
             f"Speed: {speed_label} · Reply Quote: {reply_label}\n"
             f"{topic_line}"
-            f"Interval: {s.get('interval', '-')}s · "
             f"Max msgs: {s.get('max_messages', '-')}\n"
             f"Session: {s.get('session_minutes', '-')}min · "
             f"History: {s.get('history_len', '-')}\n"
@@ -939,7 +938,6 @@ class Handlers:
         return
 
     CYCLES = {
-        "interval": ("interval", [30, 45, 60, 90, 120, 180]),
         "maxmsg": ("max_messages", [20, 40, 60, 80, 120]),
         "minutes": ("session_minutes", [30, 45, 60, 90, 120]),
         "histlen": ("history_len", [10, 20, 30, 50]),
