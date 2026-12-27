@@ -2,10 +2,10 @@
 rooms/manager.py — ConversationManager: START/PAUSE/RESUME/STOP + AI loop.
 
 Updates:
-  - Proper Quote/Reply (reply_to=last tg_msg_id).
+  - Proper Quote/Reply (reply_to=last tg_msg_id) — AI text me quote NAHI karega.
+  - 3-4 emojis per message.
   - Strong spelling/grammar rule (zero typos).
-  - Speed control via settings["interval"].
-  - Short 1-2 lines + 1 emoji.
+  - Speed control via settings["interval"] / "speed".
   - @tag ONLY first message; replies without tag.
   - Third-person reply familiar, focus stays on A<->B chat.
 """
@@ -111,13 +111,11 @@ class ConversationManager:
 
     # ---- helpers -----------------------------------------------------------
     def _safe_tag(self, uid: int, username: str) -> str:
-        """Return @username only if it's a real username, not a numeric id."""
         if username and not str(username).isdigit():
             return f"@{username}"
         return ""
 
     def _interval_seconds(self, settings: dict) -> int:
-        """Resolve sleep interval: use settings['interval'] if set, else speed default."""
         try:
             iv = int(settings.get("interval") or 0)
         except Exception:
@@ -174,7 +172,6 @@ class ConversationManager:
             room_type_key = room.get("room_type", "flirting")
             room_type = get_room_type(room_type_key)
 
-            # dynamic language for this room
             lang_key = room.get("language") or room_type.get("language", "hinglish")
             lang_cfg = get_language(lang_key)
             lang_guard = lang_cfg["guard"]
@@ -188,14 +185,16 @@ class ConversationManager:
             partner_gender = (room.get("gender_b") if role == "A"
                               else room.get("gender_a")) or "female"
 
-            # ---- strict style + spelling + quote/reply guidance --------------
+            # ---- strict style + spelling + NO double-quote -----------------
             short_style = (
                 "\nSTYLE: Keep it SHORT — max 1-2 lines (<= 160 chars). "
-                "Use 1-2 natural emojis. Sound like a real human, not an AI. "
+                "Use 3-4 natural emojis. Sound like a real human, not an AI. "
                 "STRICT: Zero spelling mistakes, proper grammar, no broken words, "
                 "no random gibberish. Write clean Roman script only. "
-                "Always write as a direct REPLY/QUOTE to the other person's last message — "
-                "never a random detached line."
+                "CRITICAL: Write ONLY your own fresh reply text. "
+                "DO NOT repeat, copy, or quote the other person's message. "
+                "DO NOT use '>' quote markers. "
+                "Telegram reply/quote is already handled automatically."
             )
             system = persona + short_style + "\n" + rule_for(lang_key)
             if room_type["needs_gender"]:
@@ -218,50 +217,60 @@ class ConversationManager:
                 )
 
             is_first = not history
-            lang_word = lang_cfg["short"]  # English / Hinglish / Mixed
+            lang_word = lang_cfg["short"]
 
             if role == "A":
                 if is_first:
                     tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
                         prompt = (f"Start the flirting chat now.{tag_part} "
-                                  f"Short, playful, {lang_word}, 1 emoji. "
+                                  f"Short, playful, {lang_word}, 3-4 emojis. "
                                   f"Zero spelling mistakes.")
                     else:
                         prompt = (f"Start a casual logical chat.{tag_part} "
-                                  f"Short, casual {lang_word}. Zero spelling mistakes.")
+                                  f"Short, casual {lang_word}, 3-4 emojis. "
+                                  f"Zero spelling mistakes.")
                 else:
                     last_b = next((h["text"] for h in reversed(history)
                                    if h["role"] == "B"), "...")
                     if room_type["needs_gender"]:
-                        prompt = (f"Reply directly (quote) to their last line: "
-                                  f"\"{last_b}\". Short, flirty {lang_word}, 1 emoji. "
+                        prompt = (f"They said: \"{last_b}\". "
+                                  f"Write ONLY your own fresh reply "
+                                  f"(do NOT repeat or quote their words). "
+                                  f"Short, flirty {lang_word}, 3-4 emojis. "
                                   f"DO NOT @tag anyone. Zero spelling mistakes.")
                     else:
-                        prompt = (f"Reply directly (quote) to: \"{last_b}\". "
-                                  f"Short, casual {lang_word}. DO NOT @tag anyone. "
-                                  f"Zero spelling mistakes.")
+                        prompt = (f"They said: \"{last_b}\". "
+                                  f"Write ONLY your own fresh reply "
+                                  f"(do NOT repeat or quote their words). "
+                                  f"Short, casual {lang_word}, 3-4 emojis. "
+                                  f"DO NOT @tag anyone. Zero spelling mistakes.")
             else:
                 if is_first:
                     tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
                         prompt = (f"Start the flirting chat now.{tag_part} "
-                                  f"Short, playful, {lang_word}, 1 emoji. "
+                                  f"Short, playful, {lang_word}, 3-4 emojis. "
                                   f"Zero spelling mistakes.")
                     else:
                         prompt = (f"Start a casual logical chat.{tag_part} "
-                                  f"Short, casual {lang_word}. Zero spelling mistakes.")
+                                  f"Short, casual {lang_word}, 3-4 emojis. "
+                                  f"Zero spelling mistakes.")
                 else:
                     last_a = next((h["text"] for h in reversed(history)
                                    if h["role"] == "A"), "...")
                     if room_type["needs_gender"]:
-                        prompt = (f"Reply directly (quote) to their last line: "
-                                  f"\"{last_a}\". Short, flirty {lang_word}, 1 emoji. "
+                        prompt = (f"They said: \"{last_a}\". "
+                                  f"Write ONLY your own fresh reply "
+                                  f"(do NOT repeat or quote their words). "
+                                  f"Short, flirty {lang_word}, 3-4 emojis. "
                                   f"DO NOT @tag anyone. Zero spelling mistakes.")
                     else:
-                        prompt = (f"Reply directly (quote) to: \"{last_a}\". "
-                                  f"Short, casual {lang_word}. DO NOT @tag anyone. "
-                                  f"Zero spelling mistakes.")
+                        prompt = (f"They said: \"{last_a}\". "
+                                  f"Write ONLY your own fresh reply "
+                                  f"(do NOT repeat or quote their words). "
+                                  f"Short, casual {lang_word}, 3-4 emojis. "
+                                  f"DO NOT @tag anyone. Zero spelling mistakes.")
 
             prompt = tp_prefix + prompt
 
@@ -274,6 +283,14 @@ class ConversationManager:
                     room_id, "⚠️ AI provider error — retrying shortly.")
                 await asyncio.sleep(15)
                 continue
+
+            # strip any accidental leading '>' quote lines from AI output
+            cleaned_lines = []
+            for line in text.splitlines():
+                if line.lstrip().startswith(">"):
+                    continue
+                cleaned_lines.append(line)
+            text = "\n".join(cleaned_lines).strip() or text
 
             # language guard
             if not language_ok(text, lang_guard):
