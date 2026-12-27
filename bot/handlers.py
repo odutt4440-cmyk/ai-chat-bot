@@ -93,7 +93,9 @@ class Handlers:
         is_creator = (room["creator_id"] == chat_id)
         rtype = get_room_type(room.get("room_type", "logical"))
 
-        if room["status"] in ("ready", "active", "paused"):
+        # NOTE: "stopped" included here so START + CLOSE + MEMBERS + SETTINGS
+        # remain available after STOP.
+        if room["status"] in ("ready", "active", "paused", "stopped"):
             txt = texts.control_panel_text(room, settings, usernames)
             if rtype.get("needs_gender"):
                 kb = K.flirting_panel(
@@ -488,10 +490,12 @@ class Handlers:
     # ---- room routes -------------------------------------------------------
     async def _route_room(self, client: Client, query: CallbackQuery,
                           uid: int, arg: str, room_id: str) -> None:
-        await query.answer()
+        # NOTE: query.answer() intentionally NOT called here — each branch
+        # answers once (some with show_alert=True).
 
         if arg == "create":
             if room_id not in ROOM_TYPES:
+                await query.answer()
                 await self._safe_edit(
                     query.message,
                     "🏠 **CREATE ROOM**\n\nSelect room type:",
@@ -504,6 +508,7 @@ class Handlers:
                     "⚠️ You already have an active room. Close it first "
                     "from MY ROOMS.", show_alert=True)
                 return
+            await query.answer()
             new_id = gen_room_id()
             while await self.db.get_room(new_id):
                 new_id = gen_room_id()
@@ -521,11 +526,13 @@ class Handlers:
             return
 
         if arg == "join":
+            await query.answer()
             await self._safe_edit(query.message, texts.join_text(),
                                   K.close_only())
             return
 
         if arg == "mine":
+            await query.answer()
             rooms = await self.db.user_rooms(uid)
             if not rooms:
                 await self._safe_edit(
@@ -543,10 +550,12 @@ class Handlers:
             if not room:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
+            await query.answer()
             await self.refresh_room_panel(room_id, query.message.chat.id)
             return
 
         if arg == "stats":
+            await query.answer()
             g = await self.db.global_stats()
             rooms = await self.db.user_rooms(uid)
             await self._safe_edit(
@@ -563,6 +572,7 @@ class Handlers:
             if not room:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
+            await query.answer()
             st = await self.db.room_stats(room_id)
             dur = ""
             if room.get("started_at"):
@@ -585,6 +595,7 @@ class Handlers:
                 await query.answer("⛔ Only the creator may invite.",
                                    show_alert=True)
                 return
+            await query.answer()
             code = gen_invite_code()
             await self.db.create_invite(code, room_id, CFG.INVITE_TTL_MINUTES)
             me = await client.get_me()
@@ -600,6 +611,7 @@ class Handlers:
             if not room:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
+            await query.answer()
             await self.refresh_room_panel(room_id, query.message.chat.id)
             return
 
@@ -608,6 +620,7 @@ class Handlers:
             if not room or room["creator_id"] != uid:
                 await query.answer("⛔ Creator only.", show_alert=True)
                 return
+            await query.answer()
             usernames = await self.resolve_usernames(
                 [room["creator_id"], room.get("partner_id")])
             await query.message.reply_text(
@@ -622,6 +635,7 @@ class Handlers:
             if not room or room["creator_id"] != uid:
                 await query.answer("⛔ Creator only.", show_alert=True)
                 return
+            await query.answer()
             usernames = await self.resolve_usernames(
                 [room["creator_id"], room.get("partner_id")])
             await query.message.reply_text(
@@ -635,11 +649,11 @@ class Handlers:
             if not room or room["creator_id"] != uid:
                 await query.answer("⛔ Creator only.", show_alert=True)
                 return
+            await query.answer("✅ Partner removed.")
             with contextlib.suppress(Exception):
                 await self.conv.stop(room_id)
             partner_id = room.get("partner_id")
             await self.db.remove_partner(room_id)
-            await query.answer("✅ Partner removed.")
             await self.refresh_room_panel(room_id, query.message.chat.id)
             if partner_id:
                 with contextlib.suppress(Exception):
@@ -653,6 +667,7 @@ class Handlers:
             if not room or room["creator_id"] != uid:
                 await query.answer("⛔ Creator only.", show_alert=True)
                 return
+            await query.answer()
             await query.message.reply_text(
                 texts.confirm_close_text(room),
                 reply_markup=K.confirm_close(room_id),
@@ -664,11 +679,11 @@ class Handlers:
             if not room or room["creator_id"] != uid:
                 await query.answer("⛔ Creator only.", show_alert=True)
                 return
+            await query.answer("🗑️ Room closed.")
             with contextlib.suppress(Exception):
                 await self.conv.stop(room_id)
             partner_id = room.get("partner_id")
             await self.db.close_room(room_id)
-            await query.answer("🗑️ Room closed.")
             # Redirect back to updated MY ROOMS list
             rooms = await self.db.user_rooms(uid)
             if not rooms:
@@ -687,6 +702,9 @@ class Handlers:
                         partner_id,
                         "🗑️ The room was closed by the creator.")
             return
+
+        # Unknown room action — answer to avoid spinner
+        await query.answer()
 
     # ---- group routes (creator only) ---------------------------------------
     async def _route_group(self, client: Client, query: CallbackQuery,
@@ -742,6 +760,8 @@ class Handlers:
             await self.refresh_room_panel(room_id, query.message.chat.id)
             return
 
+        await query.answer()
+
     # ---- control routes (creator OR partner) -------------------------------
     async def _route_control(self, client: Client, query: CallbackQuery,
                              uid: int, action: str, room_id: str) -> None:
@@ -793,10 +813,11 @@ class Handlers:
             await self.refresh_room_panel(room_id, query.message.chat.id)
             return
 
+        await query.answer()
+
     # ---- gender routes -----------------------------------------------------
     async def _route_gender(self, query: CallbackQuery, uid: int,
                             arg: str, arg2: str) -> None:
-        await query.answer()
         parts = (query.data or "").split(":")
 
         if arg == "menu":
@@ -805,6 +826,7 @@ class Handlers:
             if not room:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
+            await query.answer()
             await self._safe_edit(
                 query.message,
                 f"🎭 **CHANGE GENDERS**\n\n"
@@ -819,6 +841,7 @@ class Handlers:
             if not room:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
+            await query.answer()
             await self.refresh_room_panel(room_id, query.message.chat.id)
             return
 
@@ -828,6 +851,7 @@ class Handlers:
             if not room:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
+            await query.answer()
             if arg == "a":
                 await self.db.update_room(room_id, gender_a=gender)
             else:
@@ -840,11 +864,13 @@ class Handlers:
                 K.gender_select(room_id))
             return
 
+        await query.answer()
+
     # ---- settings ----------------------------------------------------------
     async def _route_settings_view(self, query: CallbackQuery, uid: int,
                                    arg: str) -> None:
-        await query.answer()
         if arg == "global":
+            await query.answer()
             await self._safe_edit(
                 query.message,
                 "⚙️ **SETTINGS**\n\nPer-room settings are managed inside each "
@@ -855,12 +881,17 @@ class Handlers:
         if not room:
             await query.answer("⛔ Not your room.", show_alert=True)
             return
+        await query.answer()
         s = await self.db.get_settings(arg)
         rtype_cfg = get_room_type(room.get("room_type", "logical"))
+        # Topic only for logical rooms (flirting me topic nahi)
+        topic_line = ""
+        if not rtype_cfg.get("needs_gender"):
+            topic_line = f"Topic: {s.get('topic', '—')}\n"
         await self._safe_edit(
             query.message,
             f"⚙️ **ROOM SETTINGS — {rtype_cfg['label']}**\n\n"
-            f"Topic: {s.get('topic', '—')}\n"
+            f"{topic_line}"
             f"Interval: {s.get('interval', '-')}s · "
             f"Max msgs: {s.get('max_messages', '-')}\n"
             f"Session: {s.get('session_minutes', '-')}min · "
@@ -896,6 +927,11 @@ class Handlers:
             return
 
         if key == "topic":
+            # Topic only meaningful for logical rooms
+            rtype_cfg = get_room_type(room.get("room_type", "logical"))
+            if rtype_cfg.get("needs_gender"):
+                await self._route_settings_view(query, uid, room_id)
+                return
             topics = [
                 "the future of technology and society",
                 "space exploration and humanity",
