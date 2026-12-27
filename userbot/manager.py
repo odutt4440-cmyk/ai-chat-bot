@@ -1,5 +1,6 @@
 """
 userbot/manager.py — Telethon userbot client manager.
+(Updated: reply_to support for proper quote/reply)
 """
 from __future__ import annotations
 
@@ -74,15 +75,18 @@ class UserbotManager:
             with contextlib.suppress(Exception):
                 await client.disconnect()
 
-    async def send_as_user(self, user_id: int, group_id: int, text: str) -> int:
-        """Send a message through the participant's authorized account."""
+    async def send_as_user(self, user_id: int, group_id: int, text: str,
+                           reply_to: Optional[int] = None) -> int:
+        """Send a message through the participant's authorized account.
+        If reply_to is provided, sends as a reply (quote) to that msg id."""
         client = self.clients.get(user_id) or await self.start_client(user_id)
+        kwargs = {"reply_to": reply_to} if reply_to else {}
         try:
-            msg = await client.send_message(int(group_id), text)
+            msg = await client.send_message(int(group_id), text, **kwargs)
             return msg.id
         except FloodWaitError as e:
             log.warning("FloodWait %ss sending as %s; sleeping",
                         e.seconds, user_id)
             await asyncio.sleep(e.seconds + 1)
-            msg = await client.send_message(int(group_id), text)
+            msg = await client.send_message(int(group_id), text, **kwargs)
             return msg.id
