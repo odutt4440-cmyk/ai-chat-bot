@@ -213,6 +213,9 @@ class K:
             InlineKeyboardButton(
                 "🌐 LANGUAGE", callback_data=f"lang:menu:{room_id}")])
         rows.append([InlineKeyboardButton(
+            "⚡ SPEED", callback_data=f"setc:{room_id}:speed"),
+            InlineKeyboardButton("🔁 Reply Quote", callback_data=f"setc:{room_id}:replymode")])
+        rows.append([InlineKeyboardButton(
             "📊 STATS", callback_data=f"room:statsroom:{room_id}"),
             InlineKeyboardButton("⚙️ SETTINGS",
                                  callback_data=f"set:room:{room_id}")])
@@ -248,6 +251,9 @@ class K:
             style=_style("danger"))])
         rows.append([InlineKeyboardButton(
             "🌐 LANGUAGE", callback_data=f"lang:menu:{room_id}")])
+        rows.append([InlineKeyboardButton(
+            "⚡ SPEED", callback_data=f"setc:{room_id}:speed"),
+            InlineKeyboardButton("🔁 Reply Quote", callback_data=f"setc:{room_id}:replymode")])
         rows.append([InlineKeyboardButton(
             "📊 STATS", callback_data=f"room:statsroom:{room_id}"),
             InlineKeyboardButton("⚙️ SETTINGS",
@@ -320,11 +326,10 @@ class K:
              InlineKeyboardButton("💬 Topic", callback_data=f"{prefix}:topic")],
             [InlineKeyboardButton("⚡ Speed", callback_data=f"{prefix}:speed"),
              InlineKeyboardButton("🔁 Reply Quote", callback_data=f"{prefix}:replymode")],
-            [InlineKeyboardButton("⏱️ Interval", callback_data=f"{prefix}:interval"),
-             InlineKeyboardButton("✉️ Max messages", callback_data=f"{prefix}:maxmsg")],
-            [InlineKeyboardButton("⌛ Session length", callback_data=f"{prefix}:minutes"),
-             InlineKeyboardButton("🧠 History length", callback_data=f"{prefix}:histlen")],
-            [InlineKeyboardButton("🚦 Daily limit", callback_data=f"{prefix}:daily")],
+            [InlineKeyboardButton("✉️ Max messages", callback_data=f"{prefix}:maxmsg"),
+             InlineKeyboardButton("⌛ Session length", callback_data=f"{prefix}:minutes")],
+            [InlineKeyboardButton("🧠 History length", callback_data=f"{prefix}:histlen"),
+             InlineKeyboardButton("🚦 Daily limit", callback_data=f"{prefix}:daily")],
             [InlineKeyboardButton("♻️ Reset conversation",
                                   callback_data=f"{prefix}:resethist",
                                   style=_style("danger"))],
