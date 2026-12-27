@@ -77,6 +77,10 @@ class App:
         me = await self.bot.get_me()
         log.info("Bot started as @%s", me.username)
 
+        # IMPORTANT: handlers.bot set karo taaki startup pe
+        # send_room_event() kaam kare (NoneType error fix).
+        self.handlers.bot = self.bot
+
         await self.bots.start_all()
 
         # Resume rooms that were active before shutdown as paused
