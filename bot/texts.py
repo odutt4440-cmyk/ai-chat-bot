@@ -1,12 +1,12 @@
 """
 bot/texts.py — UI text builders for room panels and help messages.
-(Updated: Hidden room_id & group_id from UI, added MY ROOMS header)
+(Updated: Dynamic language label, room_id & group_id hidden, Topic hidden in flirting)
 """
 from __future__ import annotations
 
 from typing import Optional
 
-from rooms.registry import get_room_type
+from rooms.registry import get_language, get_room_type
 
 STATUS_LABEL = {
     "waiting": "Waiting for partner",
@@ -37,22 +37,27 @@ def room_status_text(room: dict, settings: dict,
 
     rtype_cfg = get_room_type(room.get("room_type", "logical"))
     rtype_label = rtype_cfg["label"]
+    lang_cfg = get_language(room.get("language"))
 
     gender_line = ""
+    topic_line = ""
     if rtype_cfg.get("needs_gender"):
         ga = (room.get("gender_a") or "?").title()
         gb = (room.get("gender_b") or "?").title()
         gender_line = f"\n🎭 A: {ga} · B: {gb}"
+    else:
+        topic_line = f"💬 Topic: {settings.get('topic', '—')}\n"
 
     return (
         f"🏠 **ROOM**\n\n"
         f"📂 Type: {rtype_label}{gender_line}\n"
+        f"🌐 Language: {lang_cfg['label']}\n"
         f"👤 Creator: {creator}\n"
         f"👥 Partner: {partner}\n"
         f"💬 Group: {grp}\n"
         f"🔒 Lock: {lock}\n"
         f"📌 Status: {STATUS_LABEL.get(room['status'], room['status'])}\n\n"
-        f"💬 Topic: {settings.get('topic', '—')}\n"
+        f"{topic_line}"
         f"⏱️ Interval: {settings.get('interval', '-')}s · "
         f"✉️ Max: {settings.get('max_messages', '-')}\n"
         f"⌛ Session: {settings.get('session_minutes', '-')}min · "
@@ -68,14 +73,16 @@ def control_panel_text(room: dict, settings: dict,
 
     rtype_cfg = get_room_type(room.get("room_type", "logical"))
     rtype_label = rtype_cfg["label"]
-    lang_label = ("English only" if rtype_cfg["language"] == "english"
-                  else "Hinglish (casual)")
+    lang_cfg = get_language(room.get("language"))
 
     gender_line = ""
+    topic_line = ""
     if rtype_cfg.get("needs_gender"):
         ga = (room.get("gender_a") or "?").title()
         gb = (room.get("gender_b") or "?").title()
         gender_line = f"🎭 A: {ga} · B: {gb}\n"
+    else:
+        topic_line = f"💬 Topic: {settings.get('topic', '—')}\n"
 
     return (
         f"🤖 **AI CONVERSATION ROOM**\n\n"
@@ -85,8 +92,8 @@ def control_panel_text(room: dict, settings: dict,
         f"Participant A: {creator}\n"
         f"Participant B: {partner}\n"
         f"Target Group: {grp}\n\n"
-        f"Language: {lang_label}\n"
-        f"Topic: {settings.get('topic', '—')}\n\n"
+        f"Language: {lang_cfg['label']}\n"
+        f"{topic_line}\n"
         f"_Both participants can START / PAUSE / RESUME / STOP.\n"
         f"STOP then START continues the same discussion._"
     )
@@ -142,7 +149,6 @@ def invite_text(room_id: str, code: str, link: str, ttl_minutes: int) -> str:
 
 
 def my_rooms_header() -> str:
-    """Header for MY ROOMS list (buttons will be added by keyboard)."""
     return "👤 **MY ROOMS**\n\nSelect a room to open its panel:"
 
 
@@ -155,7 +161,6 @@ def join_text() -> str:
 
 
 def _LINK_HELP() -> str:
-    """Link help — bot ke andar OTP flow ke liye."""
     return (
         "🔗 **ACCOUNT CONNECTION**\n\n"
         "Account linking happens right here in this chat, step by step:\n\n"
@@ -173,8 +178,8 @@ def _LINK_HELP() -> str:
 def help_text() -> str:
     return (
         "❓ **HELP**\n\n"
-        "• **CREATE ROOM** — pick a room type (flirting / logical), "
-        "invite a partner.\n"
+        "• **CREATE ROOM** — pick type (flirting / logical) → gender (if flirting) "
+        "→ language (English / Hinglish / Mixed) → invite partner.\n"
         "• **JOIN ROOM** — accept an invitation code/link as Participant B.\n"
         "• **CONNECT ACCOUNT** — button in main menu. Connects your Telegram "
         "account right here in chat (phone → OTP → optional 2FA). "
@@ -183,6 +188,7 @@ def help_text() -> str:
         "• **Group config** — press ADD GROUP, send the group link / "
         "@username / chat ID in DM. **The bot does NOT need to be in the group** "
         "— verification happens via participant accounts.\n"
+        "• **Language** — change anytime from room panel → 🌐 LANGUAGE.\n"
         "• **START / PAUSE / RESUME / STOP** — both participants can use these.\n"
         "• **STOP → START** continues the same discussion (history kept).\n"
         "• **Manual replies** in the group are picked up naturally by the AI.\n"
@@ -198,8 +204,9 @@ def start_text() -> str:
         "🤖 **AI CONVERSATION ROOMS**\n\n"
         "Create a room, invite your partner, connect your accounts, and let "
         "the AI talk for you.\n\n"
-        "💕 **Flirting Room** — male/female characters, English flirty talk\n"
-        "🧠 **Logical Room** — casual Hinglish logical discussion\n\n"
+        "💕 **Flirting Room** — male/female characters, flirty talk\n"
+        "🧠 **Logical Room** — casual logical discussion\n"
+        "🌐 **Language** — English / Hinglish / Mixed (choose per room)\n\n"
         "➤ First time? Press 🔗 **CONNECT ACCOUNT** to link your Telegram "
         "account (phone → OTP → 2FA right here in chat).\n"
         "➤ Use the buttons below to navigate."
