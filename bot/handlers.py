@@ -5,6 +5,7 @@ Button-only flow:
   - Sirf /start command hai.
   - Account linking bot ke andar (DM me OTP/2FA).
   - Room creation ke baad Language select (English / Hinglish / Mixed).
+  - Settings: Speed (fast/normal/slow) + Reply Quote (ON/OFF).
 """
 from __future__ import annotations
 
@@ -134,7 +135,7 @@ class Handlers:
         await message.reply_text(texts.start_text(),
                                  reply_markup=K.main_menu())
 
-    # ---- account link flow (bot ke andar) ----------------------------------
+    # ---- account link flow -------------------------------------------------
     async def _start_link_flow(self, client: Client, uid: int, chat_id: int) -> None:
         self.bot = client
         self.link_state[uid] = {"stage": "phone"}
@@ -346,7 +347,7 @@ class Handlers:
             "🔗 Both accounts connected! Creator: configure the target group.")
         await self.refresh_room_panel(room_id, room["creator_id"])
 
-    # ---- group config via userbot (no bot in group) ------------------------
+    # ---- group config via userbot ------------------------------------------
     async def _handle_group_input(self, client: Client, message: Message,
                                   uid: int, room_id: str, raw: str) -> None:
         room = await self.db.get_room(room_id)
@@ -843,7 +844,6 @@ class Handlers:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
             await query.answer()
-            # After gender, move to language select
             await self._safe_edit(
                 query.message,
                 "🌐 **SELECT LANGUAGE**\n\n"
@@ -877,8 +877,6 @@ class Handlers:
                               arg: str, arg2: str) -> None:
         await query.answer()
         parts = (query.data or "").split(":")
-        # callback_data: lang:set:<room_id>:<lang>
-        # callback_data: lang:menu:<room_id>
         if arg == "set" and len(parts) >= 4:
             room_id, lang = parts[2], parts[3]
             room = await self.is_room_participant(uid, room_id)
@@ -921,6 +919,8 @@ class Handlers:
         s = await self.db.get_settings(arg)
         rtype_cfg = get_room_type(room.get("room_type", "logical"))
         lang_cfg = get_language(room.get("language"))
+        speed_label = (s.get("speed") or "fast").upper()
+        reply_label = "ON" if s.get("reply_mode", True) else "OFF"
         topic_line = ""
         if not rtype_cfg.get("needs_gender"):
             topic_line = f"Topic: {s.get('topic', '—')}\n"
@@ -928,6 +928,7 @@ class Handlers:
             query.message,
             f"⚙️ **ROOM SETTINGS — {rtype_cfg['label']}**\n\n"
             f"Language: {lang_cfg['label']}\n"
+            f"Speed: {speed_label} · Reply Quote: {reply_label}\n"
             f"{topic_line}"
             f"Interval: {s.get('interval', '-')}s · "
             f"Max msgs: {s.get('max_messages', '-')}\n"
@@ -944,6 +945,7 @@ class Handlers:
         "histlen": ("history_len", [10, 20, 30, 50]),
         "daily": ("daily_limit", [60, 120, 200, 400]),
     }
+    SPEEDS = ["fast", "normal", "slow"]
 
     async def _route_settings_cycle(self, query: CallbackQuery, uid: int,
                                     room_id: str, key: str) -> None:
@@ -967,6 +969,20 @@ class Handlers:
             cur = room.get("language") or "hinglish"
             nxt = next_language(cur)
             await self.db.update_room(room_id, language=nxt)
+            await self._route_settings_view(query, uid, room_id)
+            return
+
+        if key == "speed":
+            cur = (s.get("speed") or "fast").lower()
+            nxt = (self.SPEEDS[(self.SPEEDS.index(cur) + 1) % len(self.SPEEDS)]
+                   if cur in self.SPEEDS else self.SPEEDS[0])
+            await self.db.update_settings(room_id, speed=nxt)
+            await self._route_settings_view(query, uid, room_id)
+            return
+
+        if key == "replymode":
+            cur = bool(s.get("reply_mode", True))
+            await self.db.update_settings(room_id, reply_mode=not cur)
             await self._route_settings_view(query, uid, room_id)
             return
 
