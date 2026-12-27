@@ -6,9 +6,6 @@ Style mapping (Kurigram ButtonStyle):
   PRIMARY -> blue    (type select, PAUSE, SETTINGS, MY ROOMS)
   DANGER  -> red     (STOP, CLOSE ROOM, REMOVE PARTNER, DISCONNECT)
   DEFAULT -> gray    (BACK, neutral)
-
-Agar Kurigram version me ButtonStyle nahi hai, style=None ho jayega
-(safe fallback — buttons simple ho jayenge).
 """
 from __future__ import annotations
 
@@ -17,11 +14,10 @@ from typing import Optional
 from pyrogram import enums
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from rooms.registry import ROOM_TYPES, style_for
+from rooms.registry import ROOM_TYPES, style_for, LANGUAGES
 
 
 def _style(name: str) -> Optional[object]:
-    """Resolve style name to enums.ButtonStyle, safe fallback."""
     mapping = {
         "success": "SUCCESS",
         "primary": "PRIMARY",
@@ -65,14 +61,14 @@ class K:
                 "ready": "✅", "active": "▶️", "paused": "⏸️",
                 "stopped": "⏹️",
             }.get(r["status"], "•")
+            label = f"{rtype} {status_emoji} {r['room_id']} {role}"
             rows.append([InlineKeyboardButton(
-                f"{rtype} {status_emoji} {r['room_id']} {role}",
-                callback_data=f"room:open:{r['room_id']}")])
+                label, callback_data=f"room:open:{r['room_id']}")])
         rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="home",
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
 
-    # ---- room type menu (dynamic from ROOM_TYPES) --------------------------
+    # ---- room type menu ----------------------------------------------------
     @staticmethod
     def room_type_menu() -> InlineKeyboardMarkup:
         rows = []
@@ -85,7 +81,7 @@ class K:
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
 
-    # ---- gender select (flirting rooms only) -------------------------------
+    # ---- gender select -----------------------------------------------------
     @staticmethod
     def gender_select(room_id: str) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup([
@@ -99,7 +95,20 @@ class K:
                                   style=_style("default"))],
         ])
 
-    # ---- waiting panel (creator, before partner joins) ---------------------
+    # ---- language select ---------------------------------------------------
+    @staticmethod
+    def language_select(room_id: str) -> InlineKeyboardMarkup:
+        rows = []
+        for lang_key, cfg in LANGUAGES.items():
+            rows.append([InlineKeyboardButton(
+                cfg["label"],
+                callback_data=f"lang:set:{room_id}:{lang_key}",
+                style=_style("primary"))])
+        rows.append([InlineKeyboardButton("⬅️ BACK", callback_data="home",
+                                          style=_style("default"))])
+        return InlineKeyboardMarkup(rows)
+
+    # ---- waiting panel -----------------------------------------------------
     @staticmethod
     def room_waiting(room_id: str, is_creator: bool) -> InlineKeyboardMarkup:
         rows = []
@@ -119,7 +128,7 @@ class K:
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
 
-    # ---- linking panel (sessions pending) ----------------------------------
+    # ---- linking panel -----------------------------------------------------
     @staticmethod
     def linking(room_id: str, is_creator: bool) -> InlineKeyboardMarkup:
         rows = [
@@ -138,7 +147,7 @@ class K:
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
 
-    # ---- linking connect (join pe session nahi — sirf CONNECT ACCOUNT) -----
+    # ---- linking connect ---------------------------------------------------
     @staticmethod
     def linking_connect(room_id: str) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup([
@@ -155,7 +164,7 @@ class K:
                                   style=_style("default"))],
         ])
 
-    # ---- cancel only (link flow ke liye) -----------------------------------
+    # ---- cancel only -------------------------------------------------------
     @staticmethod
     def cancel_only(uid: int) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup([
@@ -164,7 +173,7 @@ class K:
                                   style=_style("danger"))],
         ])
 
-    # ---- group config panel (creator only) ---------------------------------
+    # ---- group config panel ------------------------------------------------
     @staticmethod
     def group_config(room_id: str) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup([
@@ -200,7 +209,9 @@ class K:
             "⏹️ STOP", callback_data=f"ctl:stop:{room_id}",
             style=_style("danger"))])
         rows.append([InlineKeyboardButton(
-            "🎭 CHANGE GENDER", callback_data=f"gen:menu:{room_id}")])
+            "🎭 CHANGE GENDER", callback_data=f"gen:menu:{room_id}"),
+            InlineKeyboardButton(
+                "🌐 LANGUAGE", callback_data=f"lang:menu:{room_id}")])
         rows.append([InlineKeyboardButton(
             "📊 STATS", callback_data=f"room:statsroom:{room_id}"),
             InlineKeyboardButton("⚙️ SETTINGS",
@@ -236,6 +247,8 @@ class K:
             "⏹️ STOP", callback_data=f"ctl:stop:{room_id}",
             style=_style("danger"))])
         rows.append([InlineKeyboardButton(
+            "🌐 LANGUAGE", callback_data=f"lang:menu:{room_id}")])
+        rows.append([InlineKeyboardButton(
             "📊 STATS", callback_data=f"room:statsroom:{room_id}"),
             InlineKeyboardButton("⚙️ SETTINGS",
                                  callback_data=f"set:room:{room_id}")])
@@ -249,7 +262,7 @@ class K:
                                           style=_style("default"))])
         return InlineKeyboardMarkup(rows)
 
-    # ---- members panel (creator: remove partner) ---------------------------
+    # ---- members panel -----------------------------------------------------
     @staticmethod
     def members_panel(room_id: str, has_partner: bool) -> InlineKeyboardMarkup:
         rows = []
@@ -303,12 +316,13 @@ class K:
         p = f"set:room:{room_id}" if room_id else "set:global"
         prefix = f"setc:{room_id or 'g'}"
         return InlineKeyboardMarkup([
-            [InlineKeyboardButton("💬 Topic", callback_data=f"{prefix}:topic"),
-             InlineKeyboardButton("⏱️ Interval", callback_data=f"{prefix}:interval")],
-            [InlineKeyboardButton("✉️ Max messages", callback_data=f"{prefix}:maxmsg"),
-             InlineKeyboardButton("⌛ Session length", callback_data=f"{prefix}:minutes")],
-            [InlineKeyboardButton("🧠 History length", callback_data=f"{prefix}:histlen"),
-             InlineKeyboardButton("🚦 Daily limit", callback_data=f"{prefix}:daily")],
+            [InlineKeyboardButton("🌐 Language", callback_data=f"{prefix}:language"),
+             InlineKeyboardButton("💬 Topic", callback_data=f"{prefix}:topic")],
+            [InlineKeyboardButton("⏱️ Interval", callback_data=f"{prefix}:interval"),
+             InlineKeyboardButton("✉️ Max messages", callback_data=f"{prefix}:maxmsg")],
+            [InlineKeyboardButton("⌛ Session length", callback_data=f"{prefix}:minutes"),
+             InlineKeyboardButton("🧠 History length", callback_data=f"{prefix}:histlen")],
+            [InlineKeyboardButton("🚦 Daily limit", callback_data=f"{prefix}:daily")],
             [InlineKeyboardButton("♻️ Reset conversation",
                                   callback_data=f"{prefix}:resethist",
                                   style=_style("danger"))],
