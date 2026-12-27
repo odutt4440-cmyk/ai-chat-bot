@@ -2,12 +2,11 @@
 rooms/manager.py — ConversationManager: START/PAUSE/RESUME/STOP + AI loop.
 
 Updates:
+  - Speed button priority (fast=5s, normal=12s, slow=25s).
   - Proper Quote/Reply (reply_to=last tg_msg_id) — AI text me quote NAHI karega.
   - 3-4 emojis per message.
   - Strong spelling/grammar rule (zero typos).
-  - Speed control via settings["interval"] / "speed".
   - @tag ONLY first message; replies without tag.
-  - Third-person reply familiar, focus stays on A<->B chat.
 """
 from __future__ import annotations
 
@@ -39,7 +38,7 @@ class ConversationManager:
         self.notify = notify
         self.running: dict[str, RunningTask] = {}
 
-    # ---- control (creator OR partner) --------------------------------------
+    # ---- control -----------------------------------------------------------
     async def start(self, room_id: str) -> tuple[bool, str]:
         if room_id in self.running and not self.running[room_id].task.done():
             return False, "A conversation task is already running for this room."
@@ -116,14 +115,16 @@ class ConversationManager:
         return ""
 
     def _interval_seconds(self, settings: dict) -> int:
+        """Speed setting takes priority over raw interval."""
+        speed = (settings.get("speed") or "fast").lower()
+        speed_map = {"fast": 5, "normal": 12, "slow": 25}
+        if speed in speed_map:
+            return speed_map[speed]
         try:
             iv = int(settings.get("interval") or 0)
         except Exception:
             iv = 0
-        if iv > 0:
-            return iv
-        speed = (settings.get("speed") or "fast").lower()
-        return {"fast": 12, "normal": 25, "slow": 45}.get(speed, 20)
+        return iv if iv > 0 else 8
 
     # ---- AI loop -----------------------------------------------------------
     async def _run(self, room_id: str) -> None:
@@ -284,12 +285,9 @@ class ConversationManager:
                 await asyncio.sleep(15)
                 continue
 
-            # strip any accidental leading '>' quote lines from AI output
-            cleaned_lines = []
-            for line in text.splitlines():
-                if line.lstrip().startswith(">"):
-                    continue
-                cleaned_lines.append(line)
+            # strip accidental '>' quote lines
+            cleaned_lines = [line for line in text.splitlines()
+                             if not line.lstrip().startswith(">")]
             text = "\n".join(cleaned_lines).strip() or text
 
             # language guard
