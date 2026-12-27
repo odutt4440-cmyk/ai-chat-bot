@@ -1,6 +1,6 @@
 """
 database/mongo.py — MongoDB (motor) persistence layer.
-(Updated: language field added to rooms/settings)
+(Updated: tg_msg_id in history, get_last_msg_id, speed setting, reply_mode)
 """
 from __future__ import annotations
 
@@ -85,7 +85,9 @@ class Database:
             {"$setOnInsert": {
                 "room_id": room_id,
                 "topic": "the future of technology and society",
-                "interval": CFG.DEFAULT_INTERVAL,
+                "interval": 20,                # fast default (seconds)
+                "speed": "fast",               # fast | normal | slow
+                "reply_mode": True,            # always quote/reply previous msg
                 "max_messages": CFG.DEFAULT_MAX_MESSAGES,
                 "session_minutes": CFG.DEFAULT_SESSION_MINUTES,
                 "max_len": CFG.DEFAULT_MAX_LEN,
@@ -141,7 +143,6 @@ class Database:
         return out
 
     async def remove_partner(self, room_id: str) -> None:
-        """Creator removes partner — room goes back to waiting, history cleared."""
         await self.db.rooms.update_one(
             {"_id": room_id},
             {"$set": {"partner_id": None, "status": "waiting",
@@ -151,7 +152,6 @@ class Database:
         await self.db.seen_msgs.delete_many({"room_id": room_id})
 
     async def close_room(self, room_id: str) -> None:
-        """Close room permanently — history cleared, hidden from My Rooms."""
         await self.db.rooms.update_one(
             {"_id": room_id},
             {"$set": {"status": "cancelled",
@@ -239,7 +239,16 @@ class Database:
         cursor = self.db.history.find({"room_id": room_id}).sort("_id", -1).limit(limit)
         docs = [d async for d in cursor]
         docs.reverse()
-        return [{"role": d["role"], "text": d["text"]} for d in docs]
+        return [{"role": d["role"], "text": d["text"],
+                 "tg_msg_id": d.get("tg_msg_id")} for d in docs]
+
+    async def get_last_msg_id(self, room_id: str) -> Optional[int]:
+        """Last message id in this room (for quote/reply)."""
+        doc = await self.db.history.find_one(
+            {"room_id": room_id, "tg_msg_id": {"$ne": None}},
+            sort=[("_id", -1)],
+        )
+        return doc.get("tg_msg_id") if doc else None
 
     async def clear_history(self, room_id: str) -> None:
         await self.db.history.delete_many({"room_id": room_id})
