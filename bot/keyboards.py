@@ -318,6 +318,8 @@ class K:
         return InlineKeyboardMarkup([
             [InlineKeyboardButton("🌐 Language", callback_data=f"{prefix}:language"),
              InlineKeyboardButton("💬 Topic", callback_data=f"{prefix}:topic")],
+            [InlineKeyboardButton("⚡ Speed", callback_data=f"{prefix}:speed"),
+             InlineKeyboardButton("🔁 Reply Quote", callback_data=f"{prefix}:replymode")],
             [InlineKeyboardButton("⏱️ Interval", callback_data=f"{prefix}:interval"),
              InlineKeyboardButton("✉️ Max messages", callback_data=f"{prefix}:maxmsg")],
             [InlineKeyboardButton("⌛ Session length", callback_data=f"{prefix}:minutes"),
