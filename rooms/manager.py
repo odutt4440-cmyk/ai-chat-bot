@@ -1,5 +1,11 @@
 """
 rooms/manager.py — ConversationManager: START/PAUSE/RESUME/STOP + AI loop.
+
+Updates:
+  - Flirting room ab Hinglish me hai (English nahi).
+  - Messages chhote + emoji ke saath (prompt me force).
+  - @tag sirf first message (A opener) me; baaki replies bina tag.
+  - Third-person context inject.
 """
 from __future__ import annotations
 
@@ -100,6 +106,13 @@ class ConversationManager:
         return True, ("Conversation stopped. History preserved — "
                       "START will continue from where you left off.")
 
+    # ---- helpers -----------------------------------------------------------
+    def _safe_tag(self, uid: int, username: str) -> str:
+        """Return @username only if it's a real username, not a numeric id."""
+        if username and not str(username).isdigit():
+            return f"@{username}"
+        return ""
+
     # ---- AI loop -----------------------------------------------------------
     async def _run(self, room_id: str) -> None:
         rt = self.running[room_id]
@@ -109,6 +122,9 @@ class ConversationManager:
             [room["creator_id"], room["partner_id"]])
         username_a = usernames.get(room["creator_id"], str(room["creator_id"]))
         username_b = usernames.get(room["partner_id"], str(room["partner_id"]))
+        tag_a = self._safe_tag(room["creator_id"], username_a)
+        tag_b = self._safe_tag(room["partner_id"], username_b)
+
         deadline = time.time() + settings["session_minutes"] * 60
         sent_this_session = 0
         recent_outputs: list[str] = []
@@ -125,7 +141,6 @@ class ConversationManager:
             if not history:
                 role = "A"
             else:
-                # next speaker = whoever did NOT send the last non-system message
                 last_role = "A"
                 for h in reversed(history):
                     if h["role"] in ("A", "B"):
@@ -146,55 +161,82 @@ class ConversationManager:
             room_type = get_room_type(room_type_key)
             lang = room_type["language"]
 
-            # persona selection
             gender = (room.get("gender_a" if role == "A" else "gender_b")
                       or ("male" if role == "A" else "female"))
             persona = persona_for(room_type_key, role, gender)
 
-            partner_tag = username_b if role == "A" else username_a
+            partner_username = username_b if role == "A" else username_a
+            partner_tag = tag_b if role == "A" else tag_a
             partner_gender = (room.get("gender_b") if role == "A"
                               else room.get("gender_a")) or "female"
-            system = persona
+
+            # ---- style guidance (short + emoji + hinglish for flirting) ----
+            short_style = (
+                "\nSTYLE: Keep it SHORT — max 1-2 lines (<= 160 chars). "
+                "Use 1-2 natural emojis. Sound like a real human, not an AI."
+            )
             if room_type["needs_gender"]:
-                system += (f"\nYour partner is {partner_gender} — "
-                           f"@{partner_tag}. Always tag them.")
+                short_style += (
+                    " Use casual Hinglish (Roman Hindi + English mix) — "
+                    "no Devanagari, no pure English."
+                )
+
+            system = persona + short_style
+            if room_type["needs_gender"]:
+                system += (f"\nYour partner is {partner_gender} "
+                           f"(@{partner_username}).")
             else:
-                system += f"\nTopic: {settings['topic']}\nPartner: @{partner_tag}"
+                system += (f"\nTopic: {settings['topic']}\n"
+                           f"Partner: @{partner_username}")
 
             # third-person context inject
             tp = [h for h in history if h["role"] == "system"]
             tp_prefix = ""
             if tp:
                 tp_context = "\n".join(m["text"] for m in tp[-3:])
-                tp_prefix = (f"[Recent third-person interactions:\n{tp_context}\n]\n\n")
+                tp_prefix = (f"[Recent third-person interactions:\n"
+                             f"{tp_context}\n]\n\n")
 
+            is_first = not history
+            # ---- prompt: tag only on the very first message ---------------
             if role == "A":
-                if not history:
+                if is_first:
+                    tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
-                        prompt = (f"Start the flirting conversation with @{partner_tag}. "
-                                  f"Tag them with @{partner_tag}. Playful, charming, "
-                                  f"English only.")
+                        prompt = (f"Start the flirting chat now.{tag_part} "
+                                  f"Short, playful, casual Hinglish, 1 emoji.")
                     else:
-                        prompt = (f"Start a casual logical discussion with @{partner_tag}. "
-                                  f"Tag them with @{partner_tag}. Casual Hinglish.")
+                        prompt = (f"Start a casual logical chat.{tag_part} "
+                                  f"Short, casual Hinglish.")
                 else:
                     last_b = next((h["text"] for h in reversed(history)
                                    if h["role"] == "B"), "...")
                     if room_type["needs_gender"]:
-                        prompt = (f"Flirt with @{partner_tag}, responding to: "
-                                  f"\"{last_b}\". Tag @{partner_tag}. English only.")
+                        prompt = (f"Reply to their last line: \"{last_b}\". "
+                                  f"Short, flirty Hinglish, 1 emoji. "
+                                  f"DO NOT @tag anyone.")
                     else:
-                        prompt = (f"Reply to @{partner_tag}: \"{last_b}\". "
-                                  f"Tag @{partner_tag}. Casual Hinglish, logical.")
+                        prompt = (f"Reply to: \"{last_b}\". "
+                                  f"Short, casual Hinglish. DO NOT @tag anyone.")
             else:
-                last_a = next((h["text"] for h in reversed(history)
-                               if h["role"] == "A"), "...")
-                if room_type["needs_gender"]:
-                    prompt = (f"Flirt back with @{partner_tag}, responding to: "
-                              f"\"{last_a}\". Tag @{partner_tag}. English only.")
+                if is_first:
+                    tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
+                    if room_type["needs_gender"]:
+                        prompt = (f"Start the flirting chat now.{tag_part} "
+                                  f"Short, playful, casual Hinglish, 1 emoji.")
+                    else:
+                        prompt = (f"Start a casual logical chat.{tag_part} "
+                                  f"Short, casual Hinglish.")
                 else:
-                    prompt = (f"Reply to @{partner_tag}: \"{last_a}\". "
-                              f"Tag @{partner_tag}. Casual Hinglish, logical.")
+                    last_a = next((h["text"] for h in reversed(history)
+                                   if h["role"] == "A"), "...")
+                    if room_type["needs_gender"]:
+                        prompt = (f"Reply to their last line: \"{last_a}\". "
+                                  f"Short, flirty Hinglish, 1 emoji. "
+                                  f"DO NOT @tag anyone.")
+                    else:
+                        prompt = (f"Reply to: \"{last_a}\". "
+                                  f"Short, casual Hinglish. DO NOT @tag anyone.")
 
             prompt = tp_prefix + prompt
 
