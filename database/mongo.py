@@ -1,6 +1,6 @@
 """
 database/mongo.py — MongoDB (motor) persistence layer.
-(Updated: tg_msg_id in history, get_last_msg_id, speed setting, reply_mode)
+(Updated: interval=0 default, speed='fast' priority, tg_msg_id, reply_mode)
 """
 from __future__ import annotations
 
@@ -85,8 +85,8 @@ class Database:
             {"$setOnInsert": {
                 "room_id": room_id,
                 "topic": "the future of technology and society",
-                "interval": 20,                # fast default (seconds)
-                "speed": "fast",               # fast | normal | slow
+                "interval": 0,                 # 0 = speed setting decides
+                "speed": "fast",               # fast (5s) | normal (12s) | slow (25s)
                 "reply_mode": True,            # always quote/reply previous msg
                 "max_messages": CFG.DEFAULT_MAX_MESSAGES,
                 "session_minutes": CFG.DEFAULT_SESSION_MINUTES,
@@ -243,7 +243,6 @@ class Database:
                  "tg_msg_id": d.get("tg_msg_id")} for d in docs]
 
     async def get_last_msg_id(self, room_id: str) -> Optional[int]:
-        """Last message id in this room (for quote/reply)."""
         doc = await self.db.history.find_one(
             {"room_id": room_id, "tg_msg_id": {"$ne": None}},
             sort=[("_id", -1)],
