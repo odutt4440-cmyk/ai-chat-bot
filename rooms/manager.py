@@ -2,9 +2,10 @@
 rooms/manager.py — ConversationManager: START/PAUSE/RESUME/STOP + AI loop.
 
 Updates:
-  - Flirting room ab Hinglish me hai (English nahi).
-  - Messages chhote + emoji ke saath (prompt me force).
-  - @tag sirf first message (A opener) me; baaki replies bina tag.
+  - Language dynamic (room["language"]: english | hinglish | mixed).
+  - Personas me rule_for(lang) dynamically add hota hai.
+  - Messages short + 1-2 emoji.
+  - @tag sirf first message me, baaki replies bina tag.
   - Third-person context inject.
 """
 from __future__ import annotations
@@ -20,9 +21,10 @@ from telethon.errors import AuthKeyUnregisteredError, FloodWaitError
 
 from ai.engine import AIEngine
 from ai.language import language_ok, similar
+from ai.personalities import rule_for
 from config import CFG
 from database.mongo import Database
-from rooms.registry import get_room_type, persona_for
+from rooms.registry import get_language, get_room_type, persona_for
 from rooms.tasks import RunningTask
 
 log = logging.getLogger("rooms.conv")
@@ -159,7 +161,11 @@ class ConversationManager:
 
             room_type_key = room.get("room_type", "flirting")
             room_type = get_room_type(room_type_key)
-            lang = room_type["language"]
+
+            # dynamic language for this room
+            lang_key = room.get("language") or room_type.get("language", "hinglish")
+            lang_cfg = get_language(lang_key)
+            lang_guard = lang_cfg["guard"]
 
             gender = (room.get("gender_a" if role == "A" else "gender_b")
                       or ("male" if role == "A" else "female"))
@@ -170,18 +176,12 @@ class ConversationManager:
             partner_gender = (room.get("gender_b") if role == "A"
                               else room.get("gender_a")) or "female"
 
-            # ---- style guidance (short + emoji + hinglish for flirting) ----
+            # ---- style + dynamic language rule ------------------------------
             short_style = (
                 "\nSTYLE: Keep it SHORT — max 1-2 lines (<= 160 chars). "
                 "Use 1-2 natural emojis. Sound like a real human, not an AI."
             )
-            if room_type["needs_gender"]:
-                short_style += (
-                    " Use casual Hinglish (Roman Hindi + English mix) — "
-                    "no Devanagari, no pure English."
-                )
-
-            system = persona + short_style
+            system = persona + short_style + "\n" + rule_for(lang_key)
             if room_type["needs_gender"]:
                 system += (f"\nYour partner is {partner_gender} "
                            f"(@{partner_username}).")
@@ -198,45 +198,46 @@ class ConversationManager:
                              f"{tp_context}\n]\n\n")
 
             is_first = not history
-            # ---- prompt: tag only on the very first message ---------------
+            lang_word = lang_cfg["short"]  # English / Hinglish / Mixed
+
             if role == "A":
                 if is_first:
                     tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
                         prompt = (f"Start the flirting chat now.{tag_part} "
-                                  f"Short, playful, casual Hinglish, 1 emoji.")
+                                  f"Short, playful, {lang_word}, 1 emoji.")
                     else:
                         prompt = (f"Start a casual logical chat.{tag_part} "
-                                  f"Short, casual Hinglish.")
+                                  f"Short, casual {lang_word}.")
                 else:
                     last_b = next((h["text"] for h in reversed(history)
                                    if h["role"] == "B"), "...")
                     if room_type["needs_gender"]:
                         prompt = (f"Reply to their last line: \"{last_b}\". "
-                                  f"Short, flirty Hinglish, 1 emoji. "
+                                  f"Short, flirty {lang_word}, 1 emoji. "
                                   f"DO NOT @tag anyone.")
                     else:
                         prompt = (f"Reply to: \"{last_b}\". "
-                                  f"Short, casual Hinglish. DO NOT @tag anyone.")
+                                  f"Short, casual {lang_word}. DO NOT @tag anyone.")
             else:
                 if is_first:
                     tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
                         prompt = (f"Start the flirting chat now.{tag_part} "
-                                  f"Short, playful, casual Hinglish, 1 emoji.")
+                                  f"Short, playful, {lang_word}, 1 emoji.")
                     else:
                         prompt = (f"Start a casual logical chat.{tag_part} "
-                                  f"Short, casual Hinglish.")
+                                  f"Short, casual {lang_word}.")
                 else:
                     last_a = next((h["text"] for h in reversed(history)
                                    if h["role"] == "A"), "...")
                     if room_type["needs_gender"]:
                         prompt = (f"Reply to their last line: \"{last_a}\". "
-                                  f"Short, flirty Hinglish, 1 emoji. "
+                                  f"Short, flirty {lang_word}, 1 emoji. "
                                   f"DO NOT @tag anyone.")
                     else:
                         prompt = (f"Reply to: \"{last_a}\". "
-                                  f"Short, casual Hinglish. DO NOT @tag anyone.")
+                                  f"Short, casual {lang_word}. DO NOT @tag anyone.")
 
             prompt = tp_prefix + prompt
 
@@ -250,15 +251,15 @@ class ConversationManager:
                 await asyncio.sleep(15)
                 continue
 
-            # language guard
-            if not language_ok(text, lang):
+            # language guard (based on lang_guard: english or hinglish)
+            if not language_ok(text, lang_guard):
                 reminder = ("Respond ONLY in clean English — no Hindi/Hinglish."
-                            if lang == "english"
+                            if lang_guard == "english"
                             else "Respond in Roman-script Hinglish (no Devanagari).")
                 with contextlib.suppress(Exception):
                     text = await self.ai.chat(
                         system, history, prompt + f"\nSTRICT REMINDER: {reminder}")
-            if not language_ok(text, lang):
+            if not language_ok(text, lang_guard):
                 log.warning("Language guard suppressed output in room %s", room_id)
                 await asyncio.sleep(5)
                 continue
