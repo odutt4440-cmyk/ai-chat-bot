@@ -1,11 +1,11 @@
 """
 bot/handlers.py — All bot handlers: callbacks, /start, invite flow.
 
-Button-only flow:
-  - Sirf /start command hai.
-  - Account linking bot ke andar (DM me OTP/2FA).
-  - Room creation ke baad Language select (English / Hinglish / Mixed).
-  - Panel me direct Speed (fast/normal/slow) + Reply Quote (ON/OFF) control.
+Fixes:
+  - "Not your room" glitch fixed (proper participant check).
+  - Room_id parsing in all routes.
+  - Settings speed/replymode refresh fixed.
+  - Button-only flow.
 """
 from __future__ import annotations
 
@@ -74,8 +74,14 @@ class Handlers:
 
     async def is_room_participant(self, user_id: int,
                                   room_id: str) -> Optional[dict]:
+        if not room_id:
+            return None
         room = await self.db.get_room(room_id)
-        if room and user_id in (room["creator_id"], room.get("partner_id") or 0):
+        if not room:
+            return None
+        creator = room.get("creator_id")
+        partner = room.get("partner_id")
+        if user_id == creator or (partner is not None and user_id == partner):
             return room
         return None
 
