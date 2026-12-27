@@ -2,11 +2,12 @@
 rooms/manager.py — ConversationManager: START/PAUSE/RESUME/STOP + AI loop.
 
 Updates:
-  - Language dynamic (room["language"]: english | hinglish | mixed).
-  - Personas me rule_for(lang) dynamically add hota hai.
-  - Messages short + 1-2 emoji.
-  - @tag sirf first message me, baaki replies bina tag.
-  - Third-person context inject.
+  - Proper Quote/Reply (reply_to=last tg_msg_id).
+  - Strong spelling/grammar rule (zero typos).
+  - Speed control via settings["interval"].
+  - Short 1-2 lines + 1 emoji.
+  - @tag ONLY first message; replies without tag.
+  - Third-person reply familiar, focus stays on A<->B chat.
 """
 from __future__ import annotations
 
@@ -115,6 +116,17 @@ class ConversationManager:
             return f"@{username}"
         return ""
 
+    def _interval_seconds(self, settings: dict) -> int:
+        """Resolve sleep interval: use settings['interval'] if set, else speed default."""
+        try:
+            iv = int(settings.get("interval") or 0)
+        except Exception:
+            iv = 0
+        if iv > 0:
+            return iv
+        speed = (settings.get("speed") or "fast").lower()
+        return {"fast": 12, "normal": 25, "slow": 45}.get(speed, 20)
+
     # ---- AI loop -----------------------------------------------------------
     async def _run(self, room_id: str) -> None:
         rt = self.running[room_id]
@@ -176,10 +188,14 @@ class ConversationManager:
             partner_gender = (room.get("gender_b") if role == "A"
                               else room.get("gender_a")) or "female"
 
-            # ---- style + dynamic language rule ------------------------------
+            # ---- strict style + spelling + quote/reply guidance --------------
             short_style = (
                 "\nSTYLE: Keep it SHORT — max 1-2 lines (<= 160 chars). "
-                "Use 1-2 natural emojis. Sound like a real human, not an AI."
+                "Use 1-2 natural emojis. Sound like a real human, not an AI. "
+                "STRICT: Zero spelling mistakes, proper grammar, no broken words, "
+                "no random gibberish. Write clean Roman script only. "
+                "Always write as a direct REPLY/QUOTE to the other person's last message — "
+                "never a random detached line."
             )
             system = persona + short_style + "\n" + rule_for(lang_key)
             if room_type["needs_gender"]:
@@ -194,8 +210,12 @@ class ConversationManager:
             tp_prefix = ""
             if tp:
                 tp_context = "\n".join(m["text"] for m in tp[-3:])
-                tp_prefix = (f"[Recent third-person interactions:\n"
-                             f"{tp_context}\n]\n\n")
+                tp_prefix = (
+                    f"[Recent third-person interactions:\n{tp_context}\n]\n"
+                    f"NOTE: If an outsider tagged/replied, reply them briefly in a "
+                    f"friendly familiar way, then immediately bring focus back to "
+                    f"your partner A<->B chat.\n\n"
+                )
 
             is_first = not history
             lang_word = lang_cfg["short"]  # English / Hinglish / Mixed
@@ -205,39 +225,43 @@ class ConversationManager:
                     tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
                         prompt = (f"Start the flirting chat now.{tag_part} "
-                                  f"Short, playful, {lang_word}, 1 emoji.")
+                                  f"Short, playful, {lang_word}, 1 emoji. "
+                                  f"Zero spelling mistakes.")
                     else:
                         prompt = (f"Start a casual logical chat.{tag_part} "
-                                  f"Short, casual {lang_word}.")
+                                  f"Short, casual {lang_word}. Zero spelling mistakes.")
                 else:
                     last_b = next((h["text"] for h in reversed(history)
                                    if h["role"] == "B"), "...")
                     if room_type["needs_gender"]:
-                        prompt = (f"Reply to their last line: \"{last_b}\". "
-                                  f"Short, flirty {lang_word}, 1 emoji. "
-                                  f"DO NOT @tag anyone.")
+                        prompt = (f"Reply directly (quote) to their last line: "
+                                  f"\"{last_b}\". Short, flirty {lang_word}, 1 emoji. "
+                                  f"DO NOT @tag anyone. Zero spelling mistakes.")
                     else:
-                        prompt = (f"Reply to: \"{last_b}\". "
-                                  f"Short, casual {lang_word}. DO NOT @tag anyone.")
+                        prompt = (f"Reply directly (quote) to: \"{last_b}\". "
+                                  f"Short, casual {lang_word}. DO NOT @tag anyone. "
+                                  f"Zero spelling mistakes.")
             else:
                 if is_first:
                     tag_part = f" Tag them with {partner_tag}." if partner_tag else ""
                     if room_type["needs_gender"]:
                         prompt = (f"Start the flirting chat now.{tag_part} "
-                                  f"Short, playful, {lang_word}, 1 emoji.")
+                                  f"Short, playful, {lang_word}, 1 emoji. "
+                                  f"Zero spelling mistakes.")
                     else:
                         prompt = (f"Start a casual logical chat.{tag_part} "
-                                  f"Short, casual {lang_word}.")
+                                  f"Short, casual {lang_word}. Zero spelling mistakes.")
                 else:
                     last_a = next((h["text"] for h in reversed(history)
                                    if h["role"] == "A"), "...")
                     if room_type["needs_gender"]:
-                        prompt = (f"Reply to their last line: \"{last_a}\". "
-                                  f"Short, flirty {lang_word}, 1 emoji. "
-                                  f"DO NOT @tag anyone.")
+                        prompt = (f"Reply directly (quote) to their last line: "
+                                  f"\"{last_a}\". Short, flirty {lang_word}, 1 emoji. "
+                                  f"DO NOT @tag anyone. Zero spelling mistakes.")
                     else:
-                        prompt = (f"Reply to: \"{last_a}\". "
-                                  f"Short, casual {lang_word}. DO NOT @tag anyone.")
+                        prompt = (f"Reply directly (quote) to: \"{last_a}\". "
+                                  f"Short, casual {lang_word}. DO NOT @tag anyone. "
+                                  f"Zero spelling mistakes.")
 
             prompt = tp_prefix + prompt
 
@@ -251,7 +275,7 @@ class ConversationManager:
                 await asyncio.sleep(15)
                 continue
 
-            # language guard (based on lang_guard: english or hinglish)
+            # language guard
             if not language_ok(text, lang_guard):
                 reminder = ("Respond ONLY in clean English — no Hindi/Hinglish."
                             if lang_guard == "english"
@@ -273,9 +297,14 @@ class ConversationManager:
                                  "take a genuinely fresh angle.")
             recent_outputs.append(text)
 
+            # ---- proper quote/reply to last message ------------------------
+            reply_to = None
+            if settings.get("reply_mode", True):
+                reply_to = await self.db.get_last_msg_id(room_id)
+
             try:
                 msg_id = await self.bots.send_as_user(
-                    sender_id, room["group_id"], text)
+                    sender_id, room["group_id"], text, reply_to=reply_to)
             except AuthKeyUnregisteredError:
                 await self.notify.send_room_event(
                     room_id,
@@ -296,4 +325,4 @@ class ConversationManager:
                 await self.db.update_room(
                     room_id, msg_count_b=room["msg_count_b"] + 1)
             sent_this_session += 1
-            await asyncio.sleep(settings["interval"])
+            await asyncio.sleep(self._interval_seconds(settings))
