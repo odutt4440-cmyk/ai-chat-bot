@@ -2,9 +2,9 @@
 bot/handlers.py — All bot handlers: callbacks, /start, invite flow.
 
 Button-only flow:
-  - Sirf /start command hai (private chat me).
+  - Sirf /start command hai.
   - Account linking bot ke andar (DM me OTP/2FA).
-  - Group config button se — bot group me add nahi karna.
+  - Room creation ke baad Language select (English / Hinglish / Mixed).
 """
 from __future__ import annotations
 
@@ -30,7 +30,12 @@ from bot import texts
 from bot.keyboards import K
 from config import CFG
 from database.mongo import Database
-from rooms.registry import ROOM_TYPES, get_room_type
+from rooms.registry import (
+    ROOM_TYPES,
+    get_language,
+    get_room_type,
+    next_language,
+)
 from utils.ids import gen_invite_code, gen_room_id
 
 log = logging.getLogger("rooms.handlers")
@@ -43,8 +48,7 @@ class Handlers:
         self.conv = conv
         self.bots = bots
         self.bot: Optional[Client] = None
-        self.pending_group: dict[int, str] = {}   # creator_id -> room_id
-        # link flow state: uid -> {"stage": ..., "phone": ..., "client": ..., "hash": ...}
+        self.pending_group: dict[int, str] = {}
         self.link_state: dict[int, dict] = {}
 
     # ---- utility -----------------------------------------------------------
@@ -76,7 +80,6 @@ class Handlers:
 
     async def _safe_edit(self, message: Message, text: str,
                          reply_markup=None) -> None:
-        """edit_text with MessageNotModified suppression."""
         try:
             await message.edit_text(text, reply_markup=reply_markup,
                                     parse_mode=enums.ParseMode.MARKDOWN)
@@ -93,8 +96,6 @@ class Handlers:
         is_creator = (room["creator_id"] == chat_id)
         rtype = get_room_type(room.get("room_type", "logical"))
 
-        # NOTE: "stopped" included here so START + CLOSE + MEMBERS + SETTINGS
-        # remain available after STOP.
         if room["status"] in ("ready", "active", "paused", "stopped"):
             txt = texts.control_panel_text(room, settings, usernames)
             if rtype.get("needs_gender"):
@@ -232,7 +233,6 @@ class Handlers:
                 f"✅ Account connected as @{me.username or me.id}.\n\n"
                 "You can now use this account in rooms.",
                 reply_markup=K.main_menu())
-            # check if a room is waiting for this user's session
             room = await self.db.get_room_of_participant(uid)
             if room and room["status"] == "linking":
                 await self._maybe_ready_for_config(room["room_id"])
@@ -255,7 +255,6 @@ class Handlers:
             reply_markup=K.main_menu())
 
     async def _do_disconnect(self, client: Client, uid: int, chat_id: int) -> None:
-        # cancel any ongoing link flow
         state = self.link_state.pop(uid, None)
         if state and state.get("client"):
             with contextlib.suppress(Exception):
@@ -271,8 +270,7 @@ class Handlers:
         if room:
             await self.send_room_event(
                 room["room_id"],
-                f"🔌 A participant disconnected their account in "
-                f"`{room['room_id']}`.")
+                "🔌 A participant disconnected their account.")
 
     # ---- invite accept -----------------------------------------------------
     async def _accept_invite(self, client: Client, message: Message,
@@ -305,23 +303,22 @@ class Handlers:
         await self.db.update_room(inv["room_id"], partner_id=uid,
                                   status="linking")
 
-        # ---- session check: agar partner ka session nahi, toh yahin CONNECT ACCOUNT dikhao
         partner_sess = await self.db.get_session_enc(uid)
         if not partner_sess:
             await message.reply_text(
-                f"✅ You joined the room as **Participant B**.\n\n"
+                "✅ You joined the room as **Participant B**.\n\n"
                 "⚠️ Your account is NOT connected yet. Connect it now to "
                 "continue — press CONNECT ACCOUNT below.",
                 reply_markup=K.linking_connect(inv["room_id"]))
         else:
             await message.reply_text(
-                f"✅ You joined the room as **Participant B**.\n\n"
+                "✅ You joined the room as **Participant B**.\n\n"
                 "✅ Your account is connected.",
                 reply_markup=K.linking(inv["room_id"], is_creator=False))
         await self.send_room_event(
             inv["room_id"],
             f"👥 @{message.from_user.username or uid} joined "
-            f"your room as Participant B.")
+            f"as Participant B.")
         await self._maybe_ready_for_config(inv["room_id"])
 
     async def _maybe_ready_for_config(self, room_id: str) -> None:
@@ -486,13 +483,12 @@ class Handlers:
             await self._route_settings_cycle(query, uid, arg, arg2)
         elif kind == "gen":
             await self._route_gender(query, uid, arg, arg2)
+        elif kind == "lang":
+            await self._route_language(query, uid, arg, arg2)
 
     # ---- room routes -------------------------------------------------------
     async def _route_room(self, client: Client, query: CallbackQuery,
                           uid: int, arg: str, room_id: str) -> None:
-        # NOTE: query.answer() intentionally NOT called here — each branch
-        # answers once (some with show_alert=True).
-
         if arg == "create":
             if room_id not in ROOM_TYPES:
                 await query.answer()
@@ -501,7 +497,6 @@ class Handlers:
                     "🏠 **CREATE ROOM**\n\nSelect room type:",
                     K.room_type_menu())
                 return
-            # Ek user = ek active room (creator ya partner ke roop me)
             existing = await self.db.get_room_of_participant(uid)
             if existing:
                 await query.answer(
@@ -513,7 +508,9 @@ class Handlers:
             while await self.db.get_room(new_id):
                 new_id = gen_room_id()
             cfg = get_room_type(room_id)
-            await self.db.create_room(new_id, uid, room_type=room_id)
+            default_lang = cfg.get("language", "hinglish")
+            await self.db.create_room(new_id, uid, room_type=room_id,
+                                      language=default_lang)
             if cfg.get("needs_gender"):
                 await self._safe_edit(
                     query.message,
@@ -522,7 +519,11 @@ class Handlers:
                     "(partner).\nThis decides the flirting personalities.",
                     K.gender_select(new_id))
             else:
-                await self.refresh_room_panel(new_id, query.message.chat.id)
+                await self._safe_edit(
+                    query.message,
+                    "🌐 **SELECT LANGUAGE**\n\n"
+                    "Choose the language for this conversation:",
+                    K.language_select(new_id))
             return
 
         if arg == "join":
@@ -582,8 +583,10 @@ class Handlers:
                 dur = (f"\nSession duration: "
                        f"{int((end - start).total_seconds() // 60)} min")
             rtype_cfg = get_room_type(room.get("room_type", "logical"))
+            lang_cfg = get_language(room.get("language"))
             await query.message.reply_text(
                 f"📊 **STATS — {rtype_cfg['label']}**\n\n"
+                f"Language: {lang_cfg['label']}\n"
                 f"Messages: {st['messages']}\n"
                 f"Participant A: {st['a']}\nParticipant B: {st['b']}{dur}",
                 reply_markup=K.close_only())
@@ -684,7 +687,6 @@ class Handlers:
                 await self.conv.stop(room_id)
             partner_id = room.get("partner_id")
             await self.db.close_room(room_id)
-            # Redirect back to updated MY ROOMS list
             rooms = await self.db.user_rooms(uid)
             if not rooms:
                 await self._safe_edit(
@@ -703,7 +705,6 @@ class Handlers:
                         "🗑️ The room was closed by the creator.")
             return
 
-        # Unknown room action — answer to avoid spinner
         await query.answer()
 
     # ---- group routes (creator only) ---------------------------------------
@@ -762,7 +763,7 @@ class Handlers:
 
         await query.answer()
 
-    # ---- control routes (creator OR partner) -------------------------------
+    # ---- control routes ----------------------------------------------------
     async def _route_control(self, client: Client, query: CallbackQuery,
                              uid: int, action: str, room_id: str) -> None:
         room = await self.is_room_participant(uid, room_id)
@@ -842,7 +843,12 @@ class Handlers:
                 await query.answer("⛔ Not your room.", show_alert=True)
                 return
             await query.answer()
-            await self.refresh_room_panel(room_id, query.message.chat.id)
+            # After gender, move to language select
+            await self._safe_edit(
+                query.message,
+                "🌐 **SELECT LANGUAGE**\n\n"
+                "Choose the language for this conversation:",
+                K.language_select(room_id))
             return
 
         if arg in ("a", "b") and len(parts) >= 4:
@@ -866,6 +872,36 @@ class Handlers:
 
         await query.answer()
 
+    # ---- language routes ---------------------------------------------------
+    async def _route_language(self, query: CallbackQuery, uid: int,
+                              arg: str, arg2: str) -> None:
+        await query.answer()
+        parts = (query.data or "").split(":")
+        # callback_data: lang:set:<room_id>:<lang>
+        # callback_data: lang:menu:<room_id>
+        if arg == "set" and len(parts) >= 4:
+            room_id, lang = parts[2], parts[3]
+            room = await self.is_room_participant(uid, room_id)
+            if not room:
+                await query.answer("⛔ Not your room.", show_alert=True)
+                return
+            await self.db.update_room(room_id, language=lang)
+            await self.refresh_room_panel(room_id, query.message.chat.id)
+            return
+
+        if arg == "menu" and arg2:
+            room_id = arg2
+            room = await self.is_room_participant(uid, room_id)
+            if not room:
+                await query.answer("⛔ Not your room.", show_alert=True)
+                return
+            await self._safe_edit(
+                query.message,
+                f"🌐 **CHANGE LANGUAGE**\n\n"
+                f"Current: {get_language(room.get('language'))['label']}",
+                K.language_select(room_id))
+            return
+
     # ---- settings ----------------------------------------------------------
     async def _route_settings_view(self, query: CallbackQuery, uid: int,
                                    arg: str) -> None:
@@ -884,13 +920,14 @@ class Handlers:
         await query.answer()
         s = await self.db.get_settings(arg)
         rtype_cfg = get_room_type(room.get("room_type", "logical"))
-        # Topic only for logical rooms (flirting me topic nahi)
+        lang_cfg = get_language(room.get("language"))
         topic_line = ""
         if not rtype_cfg.get("needs_gender"):
             topic_line = f"Topic: {s.get('topic', '—')}\n"
         await self._safe_edit(
             query.message,
             f"⚙️ **ROOM SETTINGS — {rtype_cfg['label']}**\n\n"
+            f"Language: {lang_cfg['label']}\n"
             f"{topic_line}"
             f"Interval: {s.get('interval', '-')}s · "
             f"Max msgs: {s.get('max_messages', '-')}\n"
@@ -926,8 +963,14 @@ class Handlers:
             await self._route_settings_view(query, uid, room_id)
             return
 
+        if key == "language":
+            cur = room.get("language") or "hinglish"
+            nxt = next_language(cur)
+            await self.db.update_room(room_id, language=nxt)
+            await self._route_settings_view(query, uid, room_id)
+            return
+
         if key == "topic":
-            # Topic only meaningful for logical rooms
             rtype_cfg = get_room_type(room.get("room_type", "logical"))
             if rtype_cfg.get("needs_gender"):
                 await self._route_settings_view(query, uid, room_id)
@@ -955,25 +998,22 @@ class Handlers:
         await self.db.update_settings(room_id, **{field: nxt})
         await self._route_settings_view(query, uid, room_id)
 
-    # ---- incoming text (invite code + group input + link flow) -------------
+    # ---- incoming text -----------------------------------------------------
     async def on_text(self, client: Client, message: Message) -> None:
         if not message.text or message.chat.type != enums.ChatType.PRIVATE:
             return
         uid = message.from_user.id
         text = message.text.strip()
 
-        # link flow?
         if uid in self.link_state:
             await self._handle_link_input(client, message, uid, text)
             return
 
-        # pending group config?
         room_id = self.pending_group.get(uid)
         if room_id:
             await self._handle_group_input(client, message, uid, room_id, text)
             return
 
-        # invite code?
         code = text.upper()
         if re.fullmatch(r"[A-Z2-9]{8}", code):
             await self._accept_invite(client, message, code)
